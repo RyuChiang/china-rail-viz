@@ -1,0 +1,57 @@
+async function requestJson(url) {
+  const res = await fetch(url)
+  if (!res.ok) {
+    throw new Error(`请求失败 (${res.status})`)
+  }
+  return res.json()
+}
+
+function buildQuery(params = {}) {
+  const search = new URLSearchParams()
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      search.set(k, String(v).trim())
+    }
+  })
+  const str = search.toString()
+  return str ? `?${str}` : ''
+}
+
+export function fetchSystemInfo() {
+  return requestJson('/api/system/info')
+}
+
+export function fetchMapNetwork() {
+  return requestJson('/api/map/network')
+}
+
+export function searchTrains(params) {
+  return requestJson(`/api/trains${buildQuery(params)}`)
+}
+
+export function fetchTrainDetail(trainNo) {
+  return requestJson(`/api/trains/${encodeURIComponent(trainNo)}`)
+}
+
+export function searchStations(params) {
+  return requestJson(`/api/stations${buildQuery(params)}`)
+}
+
+export function fetchStationDetail(stationId) {
+  return requestJson(`/api/stations/${stationId}/detail`)
+}
+
+export function fetchOsmOverlay(level = 'trunk', bbox = null) {
+  const params = { level }
+  if (bbox) {
+    params.minLon = bbox.minLon.toFixed(5)
+    params.minLat = bbox.minLat.toFixed(5)
+    params.maxLon = bbox.maxLon.toFixed(5)
+    params.maxLat = bbox.maxLat.toFixed(5)
+  }
+  return requestJson(`/api/map/osm-overlay${buildQuery(params)}`)
+}
+
+export function fetchOsmMeta() {
+  return requestJson('/api/map/osm-meta')
+}

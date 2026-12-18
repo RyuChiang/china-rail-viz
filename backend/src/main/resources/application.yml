@@ -1,0 +1,25 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: rail-visualization-system
+  config:
+    import: optional:file:./application-local.yml
+  datasource:
+    url: jdbc:sqlite:./data/rail.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+rail:
+  map:
+    tianditu-key: ${TIANDITU_KEY:}

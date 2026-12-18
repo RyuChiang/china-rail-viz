@@ -1,0 +1,43 @@
+# Local secret config
+backend/application-local.yml
+.env
+.env.local
+.env.*.local
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+backend/data/*.db
+
+# Java / Maven
+backend/target/
+*.class
+*.jar
+*.war
+*.log
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Raw OSM cache
+scripts/data/raw/
+
+# Generated OSM data & Python cache
+backend/data/*.geojson
+backend/data/osm_meta.json
+__pycache__/
+*.pyc
+*.pyo
+
+# Misc local scratch
+新建 文本文档.txt
