@@ -2,6 +2,10 @@
 
 基于 **Java 21 + Spring Boot 3 + SQLite + Vue 3 + Leaflet** 构建的全国（含港澳台）多制式轨道交通可视化与图论分析平台。
 
+## 效果预览
+
+![全国多制式轨道交通可视化平台预览](docs/preview.jpg)
+
 ## 目录结构
 
 ```text

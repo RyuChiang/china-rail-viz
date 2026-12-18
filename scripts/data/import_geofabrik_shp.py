@@ -9,6 +9,7 @@
 3. 输出元信息 backend/data/osm_meta.json
 """
 
+import argparse
 import json
 import sqlite3
 import struct
@@ -96,8 +97,14 @@ def classify_rail_mode(fclass: str, name: str, region: str) -> str | None:
         or "林铁" in name
     ):
         return "FOREST_RAIL"
-    if mode == "RAIL" and ("高鐵" in name or "高铁" in name or "高速鐵路" in name or "客运专线" in name):
-        return "HSR"
+    if mode == "RAIL":
+        if any(
+            kw in name
+            for kw in ("高速", "高鐵", "高铁", "客专", "客專", "客运专线", "沪蓉", "杭深", "南广", "贵广")
+        ):
+            return "HSR"
+        if "城际" in name or "城際" in name:
+            return "INTERCITY"
     if "捷運" in name or "捷运" in name or "地鐵" in name or "地铁" in name:
         return "SUBWAY"
     if "輕軌" in name or "轻轨" in name:
@@ -311,7 +318,6 @@ def process_rails_to_db(
     source_hint: str,
     conn: sqlite3.Connection,
     seen_osm_keys: set[str],
-    trunk_feats: list[dict],
     covered_regions: set[str],
 ) -> tuple[dict[tuple[int, int], list[tuple[float, float, str, str]]], int]:
     records = read_dbf_records(dbf_bytes)
@@ -364,21 +370,6 @@ def process_rails_to_db(
                     json.dumps(coords_detail, ensure_ascii=False),
                 )
             )
-
-            # 干线视图仅保留国铁/高铁/特色铁道，且过滤极短碎段，保证全国全图流畅
-            if mode in ("HSR", "RAIL", "FOREST_RAIL") and length_km >= 0.25:
-                simp_trunk = douglas_peucker(line, epsilon=0.002)
-                if len(simp_trunk) >= 2:
-                    trunk_feats.append(
-                        {
-                            "type": "Feature",
-                            "properties": {"name": name, "fclass": fclass, "mode": mode, "region": reg},
-                            "geometry": {
-                                "type": "LineString",
-                                "coordinates": [[round(x, 5), round(y, 5)] for x, y in simp_trunk],
-                            },
-                        }
-                    )
 
     if seg_rows:
         with conn:
@@ -508,7 +499,48 @@ def ensure_tables(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM rail_station WHERE code LIKE 'OSM_%'")
 
 
+def build_trunk_from_db(conn: sqlite3.Connection) -> int:
+    """从 SQLite osm_rail_segment 抽取全国骨干干线并重抽稀，生成轻量 osm_rail_trunk.geojson。"""
+    rows = conn.execute(
+        """
+        SELECT name, mode, region, coords_json
+        FROM osm_rail_segment
+        WHERE mode IN ('HSR', 'INTERCITY', 'RAIL', 'FOREST_RAIL')
+          AND (length_km >= 2.0 OR (length_km >= 1.5 AND name != ''))
+        """
+    ).fetchall()
+
+    trunk_feats: list[dict] = []
+    for name, mode, reg, coords_json in rows:
+        pts = [(float(p[0]), float(p[1])) for p in json.loads(coords_json)]
+        if len(pts) < 2:
+            continue
+        simp = douglas_peucker(pts, epsilon=0.006)
+        if len(simp) < 2:
+            continue
+        trunk_feats.append(
+            {
+                "type": "Feature",
+                "properties": {"name": name or "", "mode": mode, "region": reg},
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": [[round(x, 4), round(y, 4)] for x, y in simp],
+                },
+            }
+        )
+
+    OUT_TRUNK.write_text(
+        json.dumps({"type": "FeatureCollection", "features": trunk_feats}, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    return len(trunk_feats)
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="流式解析 Geofabrik 铁路与车站并写入 SQLite")
+    parser.add_argument("--trunk-only", action="store_true", help="仅基于已有 osm_rail_segment 重生成轻量干线视图")
+    args = parser.parse_args()
+
     GEOFABRIK_DIR.mkdir(parents=True, exist_ok=True)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not DB_PATH.exists():
@@ -517,6 +549,22 @@ def main() -> int:
 
     conn = sqlite3.connect(DB_PATH)
     try:
+        if args.trunk_only:
+            trunk_cnt = build_trunk_from_db(conn)
+            detail_total = conn.execute("SELECT COUNT(*) FROM osm_rail_segment").fetchone()[0]
+            regs = [r[0] for r in conn.execute("SELECT DISTINCT region FROM osm_rail_segment ORDER BY region")]
+            meta = {}
+            if OUT_META.exists():
+                try:
+                    meta = json.loads(OUT_META.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    meta = {}
+            meta.update({"coveredRegions": regs, "trunkCount": trunk_cnt, "detailCount": detail_total})
+            OUT_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            mb = OUT_TRUNK.stat().st_size / (1024 * 1024)
+            print(f"[完成] 轻量干线视图已更新：{trunk_cnt} 段 -> {OUT_TRUNK.name}（{mb:.2f} MB）")
+            return 0
+
         ensure_tables(conn)
         existing_base = conn.execute(
             "SELECT id, name, region_type, lon, lat FROM rail_station"
@@ -524,7 +572,6 @@ def main() -> int:
 
         seen_osm_keys: set[str] = set()
         seen_by_name: dict[str, list[tuple[float, float]]] = {}
-        trunk_feats: list[dict] = []
         covered_regions: set[str] = set()
         seq_counter = [0]
         total_matched = 0
@@ -549,7 +596,6 @@ def main() -> int:
                         zpath.name,
                         conn,
                         seen_osm_keys,
-                        trunk_feats,
                         covered_regions,
                     )
                     for k, v in grid.items():
@@ -576,22 +622,20 @@ def main() -> int:
                         print(f"  -> 车站 {shp_name}: 校准 {m_cnt} 个、新增 {i_cnt} 个")
 
         detail_total = conn.execute("SELECT COUNT(*) FROM osm_rail_segment").fetchone()[0]
-        OUT_TRUNK.write_text(
-            json.dumps({"type": "FeatureCollection", "features": trunk_feats}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        trunk_cnt = build_trunk_from_db(conn)
         meta = {
             "coveredRegions": sorted(covered_regions),
-            "trunkCount": len(trunk_feats),
+            "trunkCount": trunk_cnt,
             "detailCount": detail_total,
             "osmStationsMatched": total_matched,
             "osmStationsInserted": total_inserted,
         }
         OUT_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
+        mb = OUT_TRUNK.stat().st_size / (1024 * 1024)
         print(
             f"[完成] 覆盖区域 {sorted(covered_regions)}："
-            f"干线 {len(trunk_feats)} 段 -> {OUT_TRUNK.name}，"
+            f"干线 {trunk_cnt} 段 -> {OUT_TRUNK.name}（{mb:.2f} MB），"
             f"高精度轨道 {detail_total} 段 -> osm_rail_segment；"
             f"车站校准 {total_matched} 个、新增入库 {total_inserted} 个。"
         )

@@ -66,6 +66,11 @@
             <span class="layer-dot" style="background-color: #94a3b8"></span>
             <span>OSM 真实底网</span>
           </label>
+          <label class="layer-item">
+            <input type="checkbox" v-model="globalLayers.lineLabels" />
+            <span class="layer-dot" style="background-color: #38bdf8"></span>
+            <span>线路名称</span>
+          </label>
         </div>
 
         <div v-for="grp in regionalLayers" :key="grp.region" class="region-group">
@@ -105,10 +110,13 @@ import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import L from 'leaflet'
 import {
   createRegionalLayerState,
-  getLocalizedModeLabel,
-  getStationDisplaySystem,
-  MODE_COLORS
+  getStationDisplaySystem
 } from '../utils/railLabels'
+import {
+  createRailCanvasLayer,
+  prepareGeoSegments,
+  prepareSeedLines
+} from '../utils/canvasRailLayer'
 
 const props = defineProps({
   tiandituKey: { type: String, default: '' },
@@ -138,13 +146,18 @@ const emit = defineEmits(['station-click', 'clear-highlight', 'need-osm-detail']
 const mapContainer = ref(null)
 let map = null
 let activeBaseGroup = null
-let osmOverlayGroup = null
-let linesLayerGroup = null
-let transferLayerGroup = null
-let stationsLayerGroup = null
+let railCanvasLayer = null
 let highlightLayerGroup = null
+let hoverTooltip = null
 let lastDetailBounds = null
+let pendingDetailBounds = null
+let loadedDetailBounds = null
 let detailTimer = null
+let lastMouseMoveTs = 0
+
+let compiledTrunk = []
+let compiledDetail = []
+let compiledSeedLines = []
 
 const currentBase = ref('vec')
 const zoomLevel = ref(4)
@@ -166,7 +179,8 @@ const regionPresets = [
 
 const globalLayers = reactive({
   hub: true,
-  osmOverlay: true
+  osmOverlay: true,
+  lineLabels: true
 })
 
 const regionalLayers = reactive(createRegionalLayerState())
@@ -214,8 +228,9 @@ function requestDetailIfNeeded() {
   clearTimeout(detailTimer)
   detailTimer = setTimeout(() => {
     if (!map || zoomLevel.value < 9) return
-    const padded = map.getBounds().pad(0.25)
+    const padded = map.getBounds().pad(0.35)
     lastDetailBounds = padded
+    pendingDetailBounds = padded
     emit('need-osm-detail', {
       minLon: padded.getWest(),
       minLat: padded.getSouth(),
@@ -225,153 +240,24 @@ function requestDetailIfNeeded() {
   }, 220)
 }
 
-function renderOsmOverlay() {
-  if (!map || !osmOverlayGroup) return
-  osmOverlayGroup.clearLayers()
-  if (!globalLayers.osmOverlay) return
-
-  const z = zoomLevel.value
-  if (z >= 9) {
-    requestDetailIfNeeded()
-  }
-
-  const activeGeo = z >= 9 && props.osmDetail?.features?.length ? props.osmDetail : props.osmTrunk
-  const features = activeGeo?.features || []
-  if (!features.length) return
-
-  const filtered = features.filter((f) => {
-    const mode = f?.properties?.mode || 'RAIL'
-    const reg = f?.properties?.region || 'MAINLAND'
-    if (!isRegionalModeVisible(reg, mode)) return false
-    if ((mode === 'SUBWAY' || mode === 'LIGHT_RAIL') && z < 8) return false
-    return true
+function syncCanvasState() {
+  if (!railCanvasLayer) return
+  railCanvasLayer.setState({
+    osmTrunk: compiledTrunk,
+    osmDetail: compiledDetail,
+    osmDetailBounds: loadedDetailBounds,
+    osmMeta: props.osmMeta,
+    seedLines: compiledSeedLines,
+    stations: props.network?.stations || [],
+    transferEdges: props.network?.transferEdges || [],
+    hasHighlight: Boolean(props.selectedTrain || props.selectedStation),
+    globalLayers: {
+      hub: globalLayers.hub,
+      osmOverlay: globalLayers.osmOverlay,
+      lineLabels: globalLayers.lineLabels
+    },
+    isRegionalModeVisible
   })
-
-  if (!filtered.length) return
-
-  const hasHighlight = Boolean(props.selectedTrain || props.selectedStation)
-  L.geoJSON(
-    { type: 'FeatureCollection', features: filtered },
-    {
-      style: (feature) => {
-        const mode = feature?.properties?.mode || 'RAIL'
-        const isTrunk = mode === 'HSR' || mode === 'RAIL'
-        return {
-          color: MODE_COLORS[mode] || '#94a3b8',
-          weight: isTrunk ? (z >= 9 ? 2.6 : 1.8) : z >= 11 ? 2.2 : 1.4,
-          opacity: hasHighlight ? 0.35 : 0.88
-        }
-      },
-      onEachFeature: (feature, layer) => {
-        const name = feature?.properties?.name
-        const mode = feature?.properties?.mode
-        const reg = feature?.properties?.region
-        if (name) {
-          layer.bindTooltip(`${name}（${getLocalizedModeLabel(mode, reg)}）`, { sticky: true })
-        }
-      }
-    }
-  ).addTo(osmOverlayGroup)
-}
-
-function renderNetwork() {
-  if (!map || !linesLayerGroup || !transferLayerGroup || !stationsLayerGroup) return
-  linesLayerGroup.clearLayers()
-  transferLayerGroup.clearLayers()
-  stationsLayerGroup.clearLayers()
-
-  const z = zoomLevel.value
-  const showUrbanDetail = z >= 7
-  const hasHighlight = Boolean(props.selectedTrain || props.selectedStation)
-  const baseOpacity = hasHighlight ? 0.32 : 0.86
-  const osmCovered = new Set(globalLayers.osmOverlay ? props.osmMeta?.coveredRegions || [] : [])
-
-  // 1. 绘制基准线路（若该区域已由 OSM 真实底网覆盖，则自动去重隐藏拟合线）
-  for (const line of props.network.lines || []) {
-    if (osmCovered.has(line.regionType)) continue
-    if (!isRegionalModeVisible(line.regionType, line.transportMode)) continue
-    if ((line.transportMode === 'SUBWAY' || line.transportMode === 'LIGHT_RAIL') && !showUrbanDetail) {
-      continue
-    }
-    if (!line.geojson) continue
-    try {
-      const geo = JSON.parse(line.geojson)
-      const coords = (geo.coordinates || []).map(([lon, lat]) => [lat, lon])
-      if (coords.length < 2) continue
-      const isTrunk = line.transportMode === 'HSR' || line.transportMode === 'RAIL'
-      const poly = L.polyline(coords, {
-        color: line.color || MODE_COLORS[line.transportMode] || '#38bdf8',
-        weight: isTrunk ? (z >= 7 ? 3.5 : 2.4) : 2.2,
-        opacity: baseOpacity,
-        dashArray: line.transportMode === 'RAIL' ? '6 4' : null
-      })
-      poly.bindTooltip(
-        `${line.name}（${getLocalizedModeLabel(line.transportMode, line.regionType)} · ${line.totalLengthKm} km）`,
-        { sticky: true }
-      )
-      poly.addTo(linesLayerGroup)
-    } catch {
-      // 忽略无效 GeoJSON
-    }
-  }
-
-  // 2. 城市放大层级显示跨制式换乘虚线
-  if (showUrbanDetail) {
-    for (const te of props.network.transferEdges || []) {
-      const line = L.polyline(
-        [
-          [te.fromLat, te.fromLon],
-          [te.toLat, te.toLon]
-        ],
-        {
-          color: '#facc15',
-          weight: 2,
-          dashArray: '4 4',
-          opacity: hasHighlight ? 0.35 : 0.85
-        }
-      )
-      line.bindTooltip(`换乘接驳：${te.fromName} ↔ ${te.toName}（约 ${te.transferMin} 分钟）`, {
-        sticky: true
-      })
-      line.addTo(transferLayerGroup)
-    }
-  }
-
-  // 3. 分级 + 视口裁剪绘制站点
-  const bounds = map.getBounds().pad(0.2)
-  const hubEnabled = globalLayers.hub
-  for (const st of props.network.stations || []) {
-    if (!isRegionalModeVisible(st.regionType, st.transportMode)) continue
-
-    const hubLvl = Number(st.hubLevel || 1)
-    if (z < 7) {
-      if (hubLvl < 4 || st.transportMode === 'SUBWAY' || st.transportMode === 'LIGHT_RAIL') continue
-    } else if (z < 10) {
-      if (hubLvl < 3 && st.transportMode !== 'HSR' && st.transportMode !== 'RAIL') continue
-      if (!bounds.contains([st.lat, st.lon])) continue
-    } else {
-      if (!bounds.contains([st.lat, st.lon])) continue
-    }
-
-    if (!hubEnabled && Number(st.isHub) === 1 && st.transportMode !== 'SUBWAY') continue
-
-    const isBigHub = hubLvl >= 5
-    const marker = L.circleMarker([st.lat, st.lon], {
-      radius: z >= 10 ? (isBigHub ? 6.5 : 4.2) : z >= 7 ? (isBigHub ? 5.5 : 3.8) : isBigHub ? 4.5 : 3,
-      color: '#0f172a',
-      weight: 1.2,
-      fillColor: isBigHub ? '#facc15' : MODE_COLORS[st.transportMode] || '#38bdf8',
-      fillOpacity: hasHighlight ? 0.45 : 0.92
-    })
-    marker.bindTooltip(`${st.name}（${getStationDisplaySystem(st)}）`, {
-      direction: 'top',
-      offset: [0, -4]
-    })
-    marker.on('click', () => {
-      emit('station-click', st.id)
-    })
-    marker.addTo(stationsLayerGroup)
-  }
 }
 
 function renderHighlight() {
@@ -441,7 +327,10 @@ function renderHighlight() {
       fillColor: '#ef4444',
       fillOpacity: 1
     })
-    centerMarker.bindTooltip(`${st.name}（${st.city}）`, { permanent: true, direction: 'top' })
+    centerMarker.bindTooltip(`${st.name}（${getStationDisplaySystem(st)}）`, {
+      permanent: true,
+      direction: 'top'
+    })
     centerMarker.addTo(highlightLayerGroup)
 
     for (const tr of st.transfers || []) {
@@ -500,43 +389,68 @@ onMounted(() => {
   map.attributionControl.setPrefix('天地图合规底图 | 全国多制式轨交可视化系统')
   L.control.zoom({ position: 'bottomright' }).addTo(map)
 
-  osmOverlayGroup = L.layerGroup().addTo(map)
-  linesLayerGroup = L.layerGroup().addTo(map)
-  transferLayerGroup = L.layerGroup().addTo(map)
-  stationsLayerGroup = L.layerGroup().addTo(map)
+  railCanvasLayer = createRailCanvasLayer().addTo(map)
   highlightLayerGroup = L.layerGroup().addTo(map)
+  hoverTooltip = L.tooltip({ direction: 'top', offset: [0, -6] })
 
   map.on('zoomend', () => {
     zoomLevel.value = map.getZoom()
-    renderOsmOverlay()
-    renderNetwork()
+    requestDetailIfNeeded()
   })
 
   map.on('moveend', () => {
-    if (zoomLevel.value >= 7) {
-      renderOsmOverlay()
-      renderNetwork()
+    if (zoomLevel.value >= 9) {
+      requestDetailIfNeeded()
+    }
+  })
+
+  map.on('click', (e) => {
+    const hit = railCanvasLayer?.findStationAt(e.containerPoint, 11)
+    if (hit) {
+      emit('station-click', hit.id)
     }
   })
 
   map.on('mousemove', (e) => {
+    const now = performance.now()
+    if (now - lastMouseMoveTs < 50) return
+    lastMouseMoveTs = now
+
     cursorPos.lon = e.latlng.lng.toFixed(4)
     cursorPos.lat = e.latlng.lat.toFixed(4)
+
+    const hit = railCanvasLayer?.findStationAt(e.containerPoint, 10)
+    if (hit) {
+      mapContainer.value.style.cursor = 'pointer'
+      hoverTooltip
+        .setLatLng([hit.lat, hit.lon])
+        .setContent(`${hit.name}（${getStationDisplaySystem(hit)}）`)
+      if (!map.hasLayer(hoverTooltip)) {
+        hoverTooltip.addTo(map)
+      }
+      return
+    }
+
+    const lineHit = railCanvasLayer?.findLineAt(e.containerPoint, 7)
+    mapContainer.value.style.cursor = ''
+    if (lineHit) {
+      hoverTooltip.setLatLng(e.latlng).setContent(lineHit.label)
+      if (!map.hasLayer(hoverTooltip)) {
+        hoverTooltip.addTo(map)
+      }
+    } else if (map.hasLayer(hoverTooltip)) {
+      map.removeLayer(hoverTooltip)
+    }
   })
 
-  renderBaseLayer()
-  renderOsmOverlay()
-  renderNetwork()
-})
+  compiledTrunk = prepareGeoSegments(props.osmTrunk)
+  compiledDetail = prepareGeoSegments(props.osmDetail)
+  compiledSeedLines = prepareSeedLines(props.network?.lines)
 
-watch(
-  () => [props.osmTrunk, props.osmDetail, props.osmMeta, regionalLayers, globalLayers],
-  () => {
-    renderOsmOverlay()
-    renderNetwork()
-  },
-  { deep: true }
-)
+  renderBaseLayer()
+  syncCanvasState()
+  requestDetailIfNeeded()
+})
 
 watch(
   () => props.tiandituKey,
@@ -546,9 +460,35 @@ watch(
 )
 
 watch(
-  () => [props.network.lines, props.network.stations, regionalLayers, globalLayers],
+  () => props.osmTrunk,
+  (val) => {
+    compiledTrunk = prepareGeoSegments(val)
+    syncCanvasState()
+  }
+)
+
+watch(
+  () => props.osmDetail,
+  (val) => {
+    compiledDetail = prepareGeoSegments(val)
+    loadedDetailBounds = val ? pendingDetailBounds : null
+    syncCanvasState()
+  }
+)
+
+watch(
+  () => [props.network, props.osmMeta],
   () => {
-    renderNetwork()
+    compiledSeedLines = prepareSeedLines(props.network?.lines)
+    syncCanvasState()
+    requestDetailIfNeeded()
+  }
+)
+
+watch(
+  () => [regionalLayers, globalLayers],
+  () => {
+    syncCanvasState()
   },
   { deep: true }
 )
@@ -556,7 +496,7 @@ watch(
 watch(
   () => [props.selectedTrain, props.selectedStation],
   () => {
-    renderNetwork()
+    syncCanvasState()
     renderHighlight()
   }
 )
@@ -695,8 +635,9 @@ onBeforeUnmount(() => {
 
 .global-layer-row {
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px 12px;
   padding-bottom: 6px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--border-color);
