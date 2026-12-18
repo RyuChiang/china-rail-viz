@@ -443,18 +443,27 @@ public class RailQueryService {
     /**
      * 按空间包围盒（BBox）查询当前视口内的高精度 OSM 轨道，直接拼接为 GeoJSON FeatureCollection
      */
-    public String queryOsmSegmentsInBbox(double minLon, double minLat, double maxLon, double maxLat, int limit) {
+    public String queryOsmSegmentsInBbox(
+            double minLon, double minLat, double maxLon, double maxLat, boolean includeUrban, int limit) {
         try {
-            List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
-                    SELECT name, fclass, mode, region, coords_json AS coordsJson
+            String modeFilter = includeUrban ? "" : "AND mode NOT IN ('SUBWAY', 'LIGHT_RAIL')";
+            String sql = """
+                    SELECT name, fclass, mode, region,
+                           COALESCE(is_bridge, 0) AS isBridge,
+                           COALESCE(is_tunnel, 0) AS isTunnel,
+                           coords_json AS coordsJson
                     FROM osm_rail_segment
                     WHERE max_lon >= ? AND min_lon <= ?
                       AND max_lat >= ? AND min_lat <= ?
-                    ORDER BY length_km DESC
+                      %s
+                    ORDER BY CASE WHEN name IS NOT NULL AND TRIM(name) != '' THEN 0 ELSE 1 END,
+                             length_km DESC
                     LIMIT ?
-                    """, minLon, maxLon, minLat, maxLat, limit);
+                    """.formatted(modeFilter);
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    sql, minLon, maxLon, minLat, maxLat, limit);
 
-            StringBuilder sb = new StringBuilder(Math.max(256, rows.size() * 180));
+            StringBuilder sb = new StringBuilder(Math.max(256, rows.size() * 190));
             sb.append("{\"type\":\"FeatureCollection\",\"features\":[");
             for (int i = 0; i < rows.size(); i++) {
                 Map<String, Object> row = rows.get(i);
@@ -465,6 +474,8 @@ public class RailQueryService {
                 String fclass = escapeJson((String) row.get("fclass"));
                 String mode = escapeJson((String) row.get("mode"));
                 String region = escapeJson((String) row.get("region"));
+                int isBridge = ((Number) row.get("isBridge")).intValue();
+                int isTunnel = ((Number) row.get("isTunnel")).intValue();
                 String coordsJson = (String) row.get("coordsJson");
                 if (coordsJson == null || coordsJson.isBlank()) {
                     coordsJson = "[]";
@@ -472,8 +483,14 @@ public class RailQueryService {
                 sb.append("{\"type\":\"Feature\",\"properties\":{\"name\":\"").append(name)
                   .append("\",\"fclass\":\"").append(fclass)
                   .append("\",\"mode\":\"").append(mode)
-                  .append("\",\"region\":\"").append(region)
-                  .append("\"},\"geometry\":{\"type\":\"LineString\",\"coordinates\":")
+                  .append("\",\"region\":\"").append(region).append('"');
+                if (isBridge == 1) {
+                    sb.append(",\"b\":1");
+                }
+                if (isTunnel == 1) {
+                    sb.append(",\"t\":1");
+                }
+                sb.append("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":")
                   .append(coordsJson).append("}}");
             }
             sb.append("]}");

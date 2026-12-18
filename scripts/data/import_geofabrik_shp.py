@@ -51,10 +51,38 @@ PROVINCE_ZH_MAP = {
     "shandong": "山东", "shanghai": "上海", "shanxi": "山西", "sichuan": "四川",
     "taiwan": "台湾", "tianjin": "天津", "tibet": "西藏", "xinjiang": "新疆",
     "yunnan": "云南", "zhejiang": "浙江",
+    "laos": "老挝",
+}
+
+LAOS_STATION_ZH = {
+    "ບໍ່ເຕັນ 磨丁": ("磨丁站", 4),
+    "ບໍ່ເຕັນ": ("磨丁站", 4),
+    "ນາເຕີຍ": ("纳堆站", 3),
+    "ນາໝໍ້": ("纳磨站", 3),
+    "ນາທອງ": ("纳通站", 2),
+    "ເມືອງໄຊ": ("孟赛站", 4),
+    "ນາຄອກ": ("纳科站", 2),
+    "ເມືອງງາ": ("孟阿站", 3),
+    "ຫ້ວຍຫານ": ("慧汉站", 2),
+    "ຫຼວງພະບາງ": ("琅勃拉邦站", 4),
+    "ຊຽງເງີນ": ("香恩站", 2),
+    "ພູຄູນ": ("普昆站", 2),
+    "ກາສີ": ("嘎西站", 3),
+    "ພາຕັ້ງ": ("帕当站", 2),
+    "ວັງວຽງ": ("万荣站", 4),
+    "ວັງຄີ": ("万基站", 2),
+    "ໂພນໂຮງ": ("蓬洪站", 3),
+    "ໂພນສູງ": ("蓬宋站", 2),
+    "ວຽງຈັນເໜືອ": ("万象北站", 3),
+    "ວຽງຈັນ": ("万象站", 5),
+    "ທ່ານາແລ້ງ": ("塔纳楞站", 2),
+    "ຄໍາສະຫວາດ": ("坎萨瓦站", 3),
 }
 
 
 def resolve_province_name(source_hint: str, region: str) -> str:
+    if region == "LA":
+        return "老挝"
     if region == "TW":
         return "台湾"
     if region == "HK":
@@ -70,6 +98,8 @@ def resolve_province_name(source_hint: str, region: str) -> str:
 
 def detect_region(lon: float, lat: float, source_hint: str) -> str:
     hint = source_hint.lower()
+    if "laos" in hint:
+        return "LA"
     if "taiwan" in hint:
         return "TW"
     if "hong-kong" in hint:
@@ -100,7 +130,11 @@ def classify_rail_mode(fclass: str, name: str, region: str) -> str | None:
     if mode == "RAIL":
         if any(
             kw in name
-            for kw in ("高速", "高鐵", "高铁", "客专", "客專", "客运专线", "沪蓉", "杭深", "南广", "贵广")
+            for kw in (
+                "高速", "高鐵", "高铁", "客专", "客專", "客运专线",
+                "沪蓉", "杭深", "南广", "贵广",
+                "中老昆万", "中老铁路", "中老鐵路", "磨万", "ທາງລົດໄຟ ລາວ-ຈີນ",
+            )
         ):
             return "HSR"
         if "城际" in name or "城際" in name:
@@ -137,6 +171,9 @@ def derive_rail_system(region: str, mode: str, station_name: str, track_name: st
         if "糖廠" in combined or "台糖" in combined or "五分車" in combined or "馬公厝" in combined:
             return tname or "台糖铁道"
         return tname or "特色铁道"
+
+    if region == "LA":
+        return "中老铁路" if mode == "HSR" else "老挝铁路"
 
     if mode == "HSR":
         return "台湾高铁" if region == "TW" else "国铁高铁"
@@ -327,7 +364,9 @@ def process_rails_to_db(
 
     for rec_idx, (rec, part_lines) in enumerate(zip(records, geoms)):
         fclass = rec.get("fclass", "").lower()
-        name = rec.get("name", "")
+        name = (rec.get("name") or "").strip()
+        if name == "ທາງລົດໄຟ ລາວ-ຈີນ":
+            name = "中老铁路"
         if not part_lines or fclass not in ALLOWED_RAIL_FCLASS:
             continue
         osm_id = (rec.get("osm_id") or "").strip() or f"{source_hint}_{rec_idx}"
@@ -354,6 +393,8 @@ def process_rails_to_db(
             lons = [p[0] for p in coords_detail]
             lats = [p[1] for p in coords_detail]
             length_km = round(polyline_length_km(simp_detail), 3)
+            is_bridge = 1 if (rec.get("bridge") or "").strip().upper() == "T" else 0
+            is_tunnel = 1 if (rec.get("tunnel") or "").strip().upper() == "T" else 0
 
             seg_rows.append(
                 (
@@ -367,6 +408,8 @@ def process_rails_to_db(
                     min(lats),
                     max(lats),
                     length_km,
+                    is_bridge,
+                    is_tunnel,
                     json.dumps(coords_detail, ensure_ascii=False),
                 )
             )
@@ -376,8 +419,8 @@ def process_rails_to_db(
             conn.executemany(
                 """
                 INSERT OR IGNORE INTO osm_rail_segment
-                    (osm_key, name, fclass, mode, region, min_lon, max_lon, min_lat, max_lat, length_km, coords_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (osm_key, name, fclass, mode, region, min_lon, max_lon, min_lat, max_lat, length_km, is_bridge, is_tunnel, coords_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 seg_rows,
             )
@@ -412,6 +455,12 @@ def process_stations_to_db(
         if not info:
             continue
         mode, hub_lvl, rail_sys = info
+        if reg == "LA" and name in LAOS_STATION_ZH:
+            name, custom_hub = LAOS_STATION_ZH[name]
+            hub_lvl = max(hub_lvl, custom_hub)
+            if name not in ("塔纳楞站", "坎萨瓦站"):
+                mode = "HSR"
+                rail_sys = "中老铁路"
         lon_r, lat_r = round(lon, 6), round(lat, 6)
         n_norm = normalize_name(name)
 
@@ -469,6 +518,15 @@ def process_stations_to_db(
     return updated_cnt, len(insert_rows)
 
 
+def ensure_bt_columns(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(osm_rail_segment)").fetchall()}
+    with conn:
+        if "is_bridge" not in cols:
+            conn.execute("ALTER TABLE osm_rail_segment ADD COLUMN is_bridge INTEGER NOT NULL DEFAULT 0")
+        if "is_tunnel" not in cols:
+            conn.execute("ALTER TABLE osm_rail_segment ADD COLUMN is_tunnel INTEGER NOT NULL DEFAULT 0")
+
+
 def ensure_tables(conn: sqlite3.Connection) -> None:
     with conn:
         conn.execute(
@@ -485,6 +543,8 @@ def ensure_tables(conn: sqlite3.Connection) -> None:
                 min_lat DOUBLE NOT NULL,
                 max_lat DOUBLE NOT NULL,
                 length_km DOUBLE NOT NULL DEFAULT 0,
+                is_bridge INTEGER NOT NULL DEFAULT 0,
+                is_tunnel INTEGER NOT NULL DEFAULT 0,
                 coords_json TEXT NOT NULL
             )
             """
@@ -497,37 +557,164 @@ def ensure_tables(conn: sqlite3.Connection) -> None:
         )
         conn.execute("DELETE FROM osm_rail_segment")
         conn.execute("DELETE FROM rail_station WHERE code LIKE 'OSM_%'")
+    ensure_bt_columns(conn)
+
+
+def backfill_bridge_tunnel(conn: sqlite3.Connection) -> tuple[int, int]:
+    """仅扫描本地 Shapefile .dbf，快速回填 osm_rail_segment.is_bridge / is_tunnel。"""
+    ensure_bt_columns(conn)
+    bt_map: dict[str, tuple[int, int]] = {}
+    for zpath in sorted(GEOFABRIK_DIR.glob("*.zip")):
+        if zpath.stat().st_size < 1024 or not zipfile.is_zipfile(zpath):
+            continue
+        with zipfile.ZipFile(zpath, "r") as zf:
+            for dbf_name in [n for n in zf.namelist() if "railway" in n.lower() and n.lower().endswith(".dbf")]:
+                for rec in read_dbf_records(zf.read(dbf_name)):
+                    b = 1 if (rec.get("bridge") or "").strip().upper() == "T" else 0
+                    t = 1 if (rec.get("tunnel") or "").strip().upper() == "T" else 0
+                    if not b and not t:
+                        continue
+                    oid = (rec.get("osm_id") or "").strip()
+                    if not oid:
+                        continue
+                    prev = bt_map.get(oid)
+                    if prev:
+                        bt_map[oid] = (prev[0] | b, prev[1] | t)
+                    else:
+                        bt_map[oid] = (b, t)
+
+    with conn:
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _tmp_bt (osm_id TEXT PRIMARY KEY, b INTEGER, t INTEGER)")
+        conn.execute("DELETE FROM _tmp_bt")
+        conn.executemany(
+            "INSERT INTO _tmp_bt (osm_id, b, t) VALUES (?, ?, ?)",
+            [(oid, b, t) for oid, (b, t) in bt_map.items()],
+        )
+        conn.execute("UPDATE osm_rail_segment SET is_bridge = 0, is_tunnel = 0")
+        conn.execute(
+            """
+            UPDATE osm_rail_segment
+            SET is_bridge = (SELECT b FROM _tmp_bt WHERE _tmp_bt.osm_id = substr(osm_rail_segment.osm_key, 1, instr(osm_rail_segment.osm_key, '_') - 1)),
+                is_tunnel = (SELECT t FROM _tmp_bt WHERE _tmp_bt.osm_id = substr(osm_rail_segment.osm_key, 1, instr(osm_rail_segment.osm_key, '_') - 1))
+            WHERE EXISTS (
+                SELECT 1 FROM _tmp_bt
+                WHERE _tmp_bt.osm_id = substr(osm_rail_segment.osm_key, 1, instr(osm_rail_segment.osm_key, '_') - 1)
+            )
+            """
+        )
+        conn.execute("DROP TABLE IF EXISTS _tmp_bt")
+    b_cnt, t_cnt = conn.execute(
+        "SELECT COALESCE(SUM(is_bridge), 0), COALESCE(SUM(is_tunnel), 0) FROM osm_rail_segment"
+    ).fetchone()
+    return int(b_cnt), int(t_cnt)
+
+
+def merge_connected_polylines(lines: list[list[tuple[float, float]]]) -> list[list[tuple[float, float]]]:
+    """将共享精确端点（1e-5 度约 1 米）的同属性线段首尾拼接为连续折线，减少 JSON 碎片与断口。"""
+    n = len(lines)
+    if n <= 1:
+        return lines
+
+    def ep_key(pt: tuple[float, float]) -> tuple[int, int]:
+        return (round(pt[0] * 100000), round(pt[1] * 100000))
+
+    adj: dict[tuple[int, int], list[int]] = {}
+    for idx, pts in enumerate(lines):
+        if len(pts) < 2:
+            continue
+        k0 = ep_key(pts[0])
+        k1 = ep_key(pts[-1])
+        adj.setdefault(k0, []).append(idx)
+        if k1 != k0:
+            adj.setdefault(k1, []).append(idx)
+
+    used = [False] * n
+    merged: list[list[tuple[float, float]]] = []
+
+    def extend(chain: list[tuple[float, float]], at_end: bool) -> None:
+        while True:
+            cur_k = ep_key(chain[-1] if at_end else chain[0])
+            cands = adj.get(cur_k)
+            if not cands:
+                return
+            nxt = -1
+            for ci in cands:
+                if not used[ci]:
+                    nxt = ci
+                    break
+            if nxt == -1:
+                return
+            used[nxt] = True
+            seg = lines[nxt]
+            if ep_key(seg[0]) == cur_k:
+                if at_end:
+                    chain.extend(seg[1:])
+                else:
+                    chain[0:0] = list(reversed(seg[1:]))
+            elif ep_key(seg[-1]) == cur_k:
+                if at_end:
+                    chain.extend(reversed(seg[:-1]))
+                else:
+                    chain[0:0] = seg[:-1]
+            else:
+                return
+
+    for idx in range(n):
+        if used[idx] or len(lines[idx]) < 2:
+            continue
+        used[idx] = True
+        chain = list(lines[idx])
+        extend(chain, True)
+        extend(chain, False)
+        merged.append(chain)
+    return merged
 
 
 def build_trunk_from_db(conn: sqlite3.Connection) -> int:
-    """从 SQLite osm_rail_segment 抽取全国骨干干线并重抽稀，生成轻量 osm_rail_trunk.geojson。"""
+    """从 SQLite osm_rail_segment 抽取全国骨干干线，按端点拼接合并后抽稀，生成连续轻量 osm_rail_trunk.geojson。"""
+    ensure_bt_columns(conn)
     rows = conn.execute(
         """
-        SELECT name, mode, region, coords_json
+        SELECT name, mode, region, is_bridge, is_tunnel, length_km, coords_json
         FROM osm_rail_segment
         WHERE mode IN ('HSR', 'INTERCITY', 'RAIL', 'FOREST_RAIL')
-          AND (length_km >= 2.0 OR (length_km >= 1.5 AND name != ''))
+          AND ((name IS NOT NULL AND TRIM(name) != '') OR length_km >= 0.8)
         """
     ).fetchall()
 
-    trunk_feats: list[dict] = []
-    for name, mode, reg, coords_json in rows:
+    groups: dict[tuple[str, str, str, int], list[list[tuple[float, float]]]] = {}
+    for name, mode, reg, is_b, is_t, length_km, coords_json in rows:
         pts = [(float(p[0]), float(p[1])) for p in json.loads(coords_json)]
         if len(pts) < 2:
             continue
-        simp = douglas_peucker(pts, epsilon=0.006)
-        if len(simp) < 2:
-            continue
-        trunk_feats.append(
-            {
-                "type": "Feature",
-                "properties": {"name": name or "", "mode": mode, "region": reg},
-                "geometry": {
-                    "type": "LineString",
-                    "coordinates": [[round(x, 4), round(y, 4)] for x, y in simp],
-                },
-            }
-        )
+        clean_name = (name or "").strip()
+        # 干线视图（Z < 9）中，仅对 >= 1.5 km 的长隧道保留虚线拆分；
+        # 短桥/短隧（在 Z8 仅 ~1px）并入主线按端点拼接，既彻底消除断口又避免 15 万条碎 JSON 拖慢前端
+        # 精确的每一座桥梁与短隧道在 Z >= 9 的 detail 视口查询中完整呈现
+        keep_tunnel = 1 if (int(is_t or 0) == 1 and float(length_km or 0) >= 1.5) else 0
+        key = (clean_name, mode, reg, keep_tunnel)
+        groups.setdefault(key, []).append(pts)
+
+    trunk_feats: list[dict] = []
+    for (name, mode, reg, keep_tunnel), seg_list in groups.items():
+        merged_list = merge_connected_polylines(seg_list) if name else seg_list
+        for pts in merged_list:
+            simp = douglas_peucker(pts, epsilon=0.004)
+            if len(simp) < 2:
+                simp = [pts[0], pts[-1]]
+            props: dict = {"name": name, "mode": mode, "region": reg}
+            if keep_tunnel:
+                props["t"] = 1
+            trunk_feats.append(
+                {
+                    "type": "Feature",
+                    "properties": props,
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[round(x, 4), round(y, 4)] for x, y in simp],
+                    },
+                }
+            )
 
     OUT_TRUNK.write_text(
         json.dumps({"type": "FeatureCollection", "features": trunk_feats}, ensure_ascii=False, separators=(",", ":")),
@@ -539,6 +726,8 @@ def build_trunk_from_db(conn: sqlite3.Connection) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="流式解析 Geofabrik 铁路与车站并写入 SQLite")
     parser.add_argument("--trunk-only", action="store_true", help="仅基于已有 osm_rail_segment 重生成轻量干线视图")
+    parser.add_argument("--backfill-bt", action="store_true", help="从本地 .dbf 快速回填桥梁/隧道字段并重生成干线视图")
+    parser.add_argument("--only-zip", type=str, default="", help="仅增量替换导入指定 zip（如 laos-latest-free.shp.zip）并更新干线视图")
     args = parser.parse_args()
 
     GEOFABRIK_DIR.mkdir(parents=True, exist_ok=True)
@@ -549,7 +738,65 @@ def main() -> int:
 
     conn = sqlite3.connect(DB_PATH)
     try:
-        if args.trunk_only:
+        if args.only_zip:
+            zpath = GEOFABRIK_DIR / args.only_zip
+            if not zpath.exists() or not zipfile.is_zipfile(zpath):
+                print(f"[错误] 压缩包不存在或无效: {zpath}")
+                return 1
+            ensure_bt_columns(conn)
+            target_reg = "LA" if "laos" in zpath.name.lower() else detect_region(0, 0, zpath.name)
+            with conn:
+                conn.execute("DELETE FROM osm_rail_segment WHERE region = ?", (target_reg,))
+                conn.execute("DELETE FROM rail_station WHERE region_type = ? AND code LIKE 'OSM_%'", (target_reg,))
+                # 将国内段中老昆万线同步归类为 HSR，与老挝段保持视觉连贯
+                if target_reg == "LA":
+                    conn.execute("UPDATE osm_rail_segment SET mode = 'HSR' WHERE name LIKE '%中老昆万%'")
+            seen_osm_keys = {r[0] for r in conn.execute("SELECT osm_key FROM osm_rail_segment").fetchall()}
+            covered_regions = {r[0] for r in conn.execute("SELECT DISTINCT region FROM osm_rail_segment").fetchall()}
+            existing_base = conn.execute(
+                "SELECT id, name, region_type, lon, lat FROM rail_station WHERE region_type = ?", (target_reg,)
+            ).fetchall()
+            max_seq = conn.execute(
+                "SELECT COALESCE(MAX(CAST(substr(code, 5) AS INTEGER)), 0) FROM rail_station WHERE code LIKE 'OSM_%'"
+            ).fetchone()[0]
+            seq_counter = [int(max_seq)]
+            seen_by_name: dict[str, list[tuple[float, float]]] = {}
+            with zipfile.ZipFile(zpath, "r") as zf:
+                names = zf.namelist()
+                merged_grid: dict[tuple[int, int], list[tuple[float, float, str, str]]] = {}
+                for shp_name in [n for n in names if "railway" in n.lower() and n.lower().endswith(".shp")]:
+                    dbf_name = shp_name[:-4] + ".dbf"
+                    if dbf_name not in names:
+                        continue
+                    grid, seg_cnt = process_rails_to_db(
+                        zf.read(shp_name), zf.read(dbf_name), zpath.name, conn, seen_osm_keys, covered_regions
+                    )
+                    for k, v in grid.items():
+                        merged_grid.setdefault(k, []).extend(v)
+                    print(f"  -> 轨道 {shp_name}: 入库 {seg_cnt} 段")
+                for shp_name in [n for n in names if "transport" in n.lower() and n.lower().endswith(".shp")]:
+                    dbf_name = shp_name[:-4] + ".dbf"
+                    if dbf_name not in names:
+                        continue
+                    m_cnt, i_cnt = process_stations_to_db(
+                        zf.read(shp_name), zf.read(dbf_name), zpath.name, merged_grid,
+                        conn, existing_base, seen_by_name, seq_counter
+                    )
+                    print(f"  -> 车站 {shp_name}: 校准 {m_cnt} 个、新增 {i_cnt} 个")
+            trunk_cnt = build_trunk_from_db(conn)
+            detail_total = conn.execute("SELECT COUNT(*) FROM osm_rail_segment").fetchone()[0]
+            regs = [r[0] for r in conn.execute("SELECT DISTINCT region FROM osm_rail_segment ORDER BY region")]
+            meta = json.loads(OUT_META.read_text(encoding="utf-8")) if OUT_META.exists() else {}
+            meta.update({"coveredRegions": regs, "trunkCount": trunk_cnt, "detailCount": detail_total})
+            OUT_META.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            mb = OUT_TRUNK.stat().st_size / (1024 * 1024)
+            print(f"[完成] 增量导入 {zpath.name} 成功，干线 {trunk_cnt} 段（{mb:.2f} MB）")
+            return 0
+
+        if args.backfill_bt or args.trunk_only:
+            if args.backfill_bt:
+                b_cnt, t_cnt = backfill_bridge_tunnel(conn)
+                print(f"[回填] 已更新桥梁 {b_cnt} 段、隧道 {t_cnt} 段")
             trunk_cnt = build_trunk_from_db(conn)
             detail_total = conn.execute("SELECT COUNT(*) FROM osm_rail_segment").fetchone()[0]
             regs = [r[0] for r in conn.execute("SELECT DISTINCT region FROM osm_rail_segment ORDER BY region")]

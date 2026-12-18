@@ -2,7 +2,8 @@ export const REGION_LABELS = {
   MAINLAND: '中国大陆',
   HK: '中国香港',
   MO: '中国澳门',
-  TW: '中国台湾'
+  TW: '中国台湾',
+  LA: '老挝（中老铁路）'
 }
 
 export const MODE_COLORS = {
@@ -38,6 +39,10 @@ const LOCALIZED_MODE_NAMES = {
     FOREST_RAIL: '林铁/观光铁道',
     SUBWAY: '捷运',
     LIGHT_RAIL: '轻轨'
+  },
+  LA: {
+    HSR: '中老铁路',
+    RAIL: '老挝铁路'
   }
 }
 
@@ -114,7 +119,7 @@ export function createRegionalLayerState() {
         { mode: 'HSR', label: '国铁高铁', color: MODE_COLORS.HSR, visible: true },
         { mode: 'RAIL', label: '国铁', color: MODE_COLORS.RAIL, visible: true },
         { mode: 'INTERCITY', label: '城际铁路', color: MODE_COLORS.INTERCITY, visible: true },
-        { mode: 'SUBWAY', label: '地铁', color: MODE_COLORS.SUBWAY, visible: true },
+        { mode: 'SUBWAY', label: '地铁', color: MODE_COLORS.SUBWAY, visible: false },
         { mode: 'LIGHT_RAIL', label: '轻轨', color: MODE_COLORS.LIGHT_RAIL, visible: true }
       ]
     },
@@ -124,7 +129,7 @@ export function createRegionalLayerState() {
       enabled: true,
       items: [
         { mode: 'HSR', label: '广深港高铁', color: '#ec4899', visible: true },
-        { mode: 'SUBWAY', label: '港铁', color: MODE_COLORS.SUBWAY, visible: true },
+        { mode: 'SUBWAY', label: '港铁', color: MODE_COLORS.SUBWAY, visible: false },
         { mode: 'LIGHT_RAIL', label: '港铁轻铁', color: MODE_COLORS.LIGHT_RAIL, visible: true }
       ]
     },
@@ -144,8 +149,17 @@ export function createRegionalLayerState() {
         { mode: 'HSR', label: '台湾高铁', color: '#f97316', visible: true },
         { mode: 'RAIL', label: '台铁', color: MODE_COLORS.RAIL, visible: true },
         { mode: 'FOREST_RAIL', label: '林铁/观光铁道', color: MODE_COLORS.FOREST_RAIL, visible: true },
-        { mode: 'SUBWAY', label: '捷运', color: MODE_COLORS.SUBWAY, visible: true },
+        { mode: 'SUBWAY', label: '捷运', color: MODE_COLORS.SUBWAY, visible: false },
         { mode: 'LIGHT_RAIL', label: '轻轨', color: MODE_COLORS.LIGHT_RAIL, visible: true }
+      ]
+    },
+    {
+      region: 'LA',
+      title: '老挝 · 中老铁路',
+      enabled: true,
+      items: [
+        { mode: 'HSR', label: '中老铁路', color: MODE_COLORS.HSR, visible: true },
+        { mode: 'RAIL', label: '老泰米轨/站线', color: MODE_COLORS.RAIL, visible: true }
       ]
     }
   ]

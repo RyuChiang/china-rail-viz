@@ -150,6 +150,7 @@ let railCanvasLayer = null
 let highlightLayerGroup = null
 let hoverTooltip = null
 let lastDetailBounds = null
+let lastDetailIncludeUrban = false
 let pendingDetailBounds = null
 let loadedDetailBounds = null
 let detailTimer = null
@@ -220,22 +221,38 @@ function renderBaseLayer() {
   activeBaseGroup = L.layerGroup([mainLayer, annoLayer]).addTo(map)
 }
 
+function hasUrbanLayerVisible() {
+  return regionalLayers.some(
+    (g) => g.enabled && g.items.some((i) => (i.mode === 'SUBWAY' || i.mode === 'LIGHT_RAIL') && i.visible)
+  )
+}
+
 function requestDetailIfNeeded() {
   if (!map || zoomLevel.value < 9 || !props.osmMeta?.detailCount) return
   const curBounds = map.getBounds()
-  if (lastDetailBounds && lastDetailBounds.contains(curBounds)) return
+  const includeUrban = hasUrbanLayerVisible()
+  if (
+    lastDetailBounds &&
+    lastDetailBounds.contains(curBounds) &&
+    lastDetailIncludeUrban === includeUrban
+  ) {
+    return
+  }
 
   clearTimeout(detailTimer)
   detailTimer = setTimeout(() => {
     if (!map || zoomLevel.value < 9) return
     const padded = map.getBounds().pad(0.35)
+    const needUrban = hasUrbanLayerVisible()
     lastDetailBounds = padded
+    lastDetailIncludeUrban = needUrban
     pendingDetailBounds = padded
     emit('need-osm-detail', {
       minLon: padded.getWest(),
       minLat: padded.getSouth(),
       maxLon: padded.getEast(),
-      maxLat: padded.getNorth()
+      maxLat: padded.getNorth(),
+      includeUrban: needUrban
     })
   }, 220)
 }
@@ -489,6 +506,7 @@ watch(
   () => [regionalLayers, globalLayers],
   () => {
     syncCanvasState()
+    requestDetailIfNeeded()
   },
   { deep: true }
 )
@@ -520,6 +538,11 @@ onBeforeUnmount(() => {
 .map-canvas {
   width: 100%;
   height: 100%;
+  background: #e2e8f0;
+}
+
+.map-canvas :deep(.leaflet-tile-pane) {
+  filter: grayscale(100%) contrast(0.94) brightness(1.03);
 }
 
 .key-warning {

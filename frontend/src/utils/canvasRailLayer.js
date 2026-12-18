@@ -1,5 +1,6 @@
 import L from 'leaflet'
 import { MODE_COLORS } from './railLabels'
+import { resolveSubwayLineColor } from './subwayColors'
 
 const MODE_PRIORITY = {
   HSR: 6,
@@ -23,6 +24,7 @@ function getRailLineWeight(mode, z) {
   if (mode === 'HSR') return z <= 5 ? 1.8 : z >= 9 ? 2.8 : 2.3
   if (mode === 'INTERCITY') return z <= 5 ? 1.5 : z >= 9 ? 2.3 : 1.9
   if (mode === 'RAIL') return z <= 5 ? 1.0 : z >= 9 ? 1.8 : 1.35
+  if (mode === 'SUBWAY') return z >= 11 ? 2.8 : z >= 9 ? 2.1 : 1.4
   return z >= 11 ? 2.2 : 1.4
 }
 
@@ -163,12 +165,20 @@ export function prepareGeoSegments(geojson) {
     const mode = props.mode || 'RAIL'
     const region = props.region || 'MAINLAND'
     const rawName = props.name || ''
+    const needOfficialColor =
+      mode === 'SUBWAY' || mode === 'LIGHT_RAIL' || (region === 'HK' && mode === 'RAIL')
+    const lineColor = needOfficialColor
+      ? resolveSubwayLineColor(rawName, region, (minLon + maxLon) * 0.5, (minLat + maxLat) * 0.5)
+      : null
     result.push({
       coords,
       mode,
       region,
       rawName,
       label: formatLineLabel(rawName, region, mode),
+      lineColor,
+      isBridge: Boolean(props.b || props.bridge),
+      isTunnel: Boolean(props.t || props.tunnel),
       minLon,
       maxLon,
       minLat,
@@ -567,6 +577,7 @@ export function createRailCanvasLayer() {
         const activeSegs = detailCoversView ? osmDetail : osmTrunk
         if (activeSegs.length) {
           const buckets = new Map()
+          const bridgeSegs = []
           for (let i = 0; i < activeSegs.length; i++) {
             const seg = activeSegs[i]
             if (seg.maxLon < vMinLon || seg.minLon > vMaxLon || seg.maxLat < vMinLat || seg.minLat > vMaxLat) {
@@ -577,30 +588,35 @@ export function createRailCanvasLayer() {
             if (mode === 'FOREST_RAIL' && z < 7) continue
             if (!isRegionalModeVisible(seg.region, mode)) continue
 
-            const color = MODE_COLORS[mode] || '#94a3b8'
+            const color = seg.lineColor || MODE_COLORS[mode] || '#94a3b8'
             const weight = getRailLineWeight(mode, z)
             const order = DRAW_ORDER[mode] || 0
-            const key = `${order}|${color}|${weight}`
+            const tunnelFlag = seg.isTunnel ? 1 : 0
+            const key = `${order}|${color}|${weight}|${tunnelFlag}`
             let list = buckets.get(key)
             if (!list) {
               list = []
               buckets.set(key, list)
             }
             list.push(seg.coords)
+            if (seg.isBridge && !seg.isTunnel) {
+              bridgeSegs.push({ coords: seg.coords, weight })
+            }
             collectLineCandidate(seg, color)
           }
 
           const sortedKeys = Array.from(buckets.keys()).sort()
-          ctx.globalAlpha = baseAlpha
           ctx.lineCap = 'round'
           ctx.lineJoin = 'round'
-          ctx.setLineDash([])
           for (let k = 0; k < sortedKeys.length; k++) {
             const key = sortedKeys[k]
             const linesList = buckets.get(key)
             const parts = key.split('|')
+            const isTunnel = parts[3] === '1'
             ctx.strokeStyle = parts[1]
             ctx.lineWidth = Number(parts[2])
+            ctx.globalAlpha = isTunnel ? baseAlpha * 0.78 : baseAlpha
+            ctx.setLineDash(isTunnel ? [1.6, 3.8] : [])
             ctx.beginPath()
             for (let i = 0; i < linesList.length; i++) {
               const coords = linesList[i]
@@ -609,6 +625,77 @@ export function createRailCanvasLayer() {
               for (let j = 1; j < coords.length; j++) {
                 const pj = map.latLngToContainerPoint([coords[j][1], coords[j][0]])
                 ctx.lineTo(pj.x, pj.y)
+              }
+            }
+            ctx.stroke()
+          }
+
+          // 桥梁两端绘制经典地图风格八字形翼墙标记（>—<）
+          if (bridgeSegs.length && z >= 8) {
+            const minBridgePx = z >= 11 ? 8 : 11
+            ctx.globalAlpha = hasHighlight ? 0.3 : 0.88
+            ctx.strokeStyle = '#0f172a'
+            ctx.lineWidth = 1.4
+            ctx.setLineDash([])
+            ctx.beginPath()
+            for (let i = 0; i < bridgeSegs.length; i++) {
+              const { coords, weight } = bridgeSegs[i]
+              const len = coords.length
+              if (len < 2) continue
+              const p0 = map.latLngToContainerPoint([coords[0][1], coords[0][0]])
+              const pLast = map.latLngToContainerPoint([coords[len - 1][1], coords[len - 1][0]])
+              if (Math.hypot(pLast.x - p0.x, pLast.y - p0.y) < minBridgePx) continue
+
+              const g = weight * 0.5 + 1.0
+              const outLen = 2.8
+              const sideLen = 2.6
+
+              // 起点端头（向外）
+              let p1 = pLast
+              for (let j = 1; j < len; j++) {
+                const pj = map.latLngToContainerPoint([coords[j][1], coords[j][0]])
+                if (Math.hypot(pj.x - p0.x, pj.y - p0.y) > 0.5) {
+                  p1 = pj
+                  break
+                }
+              }
+              const d0 = Math.hypot(p1.x - p0.x, p1.y - p0.y)
+              if (d0 > 0.1) {
+                const ux = (p1.x - p0.x) / d0
+                const uy = (p1.y - p0.y) / d0
+                const px = -uy
+                const py = ux
+                ctx.moveTo(p0.x + px * g, p0.y + py * g)
+                ctx.lineTo(p0.x + px * (g + sideLen) - ux * outLen, p0.y + py * (g + sideLen) - uy * outLen)
+                ctx.moveTo(p0.x - px * g, p0.y - py * g)
+                ctx.lineTo(p0.x - px * (g + sideLen) - ux * outLen, p0.y - py * (g + sideLen) - uy * outLen)
+              }
+
+              // 终点端头（向外）
+              let pPrev = p0
+              for (let j = len - 2; j >= 0; j--) {
+                const pj = map.latLngToContainerPoint([coords[j][1], coords[j][0]])
+                if (Math.hypot(pLast.x - pj.x, pLast.y - pj.y) > 0.5) {
+                  pPrev = pj
+                  break
+                }
+              }
+              const d1 = Math.hypot(pLast.x - pPrev.x, pLast.y - pPrev.y)
+              if (d1 > 0.1) {
+                const ux = (pLast.x - pPrev.x) / d1
+                const uy = (pLast.y - pPrev.y) / d1
+                const px = -uy
+                const py = ux
+                ctx.moveTo(pLast.x + px * g, pLast.y + py * g)
+                ctx.lineTo(
+                  pLast.x + px * (g + sideLen) + ux * outLen,
+                  pLast.y + py * (g + sideLen) + uy * outLen
+                )
+                ctx.moveTo(pLast.x - px * g, pLast.y - py * g)
+                ctx.lineTo(
+                  pLast.x - px * (g + sideLen) + ux * outLen,
+                  pLast.y - py * (g + sideLen) + uy * outLen
+                )
               }
             }
             ctx.stroke()
@@ -724,7 +811,11 @@ export function createRailCanvasLayer() {
 
         const isBigHub = hubLvl >= 5
         const r = z >= 11 ? (isBigHub ? 6 : 4) : z >= 8 ? (isBigHub ? 5.2 : 3.4) : isBigHub ? 4.4 : 3.2
-        const fill = isBigHub ? '#facc15' : MODE_COLORS[mode] || '#38bdf8'
+        const subwayColor =
+          !isBigHub && (mode === 'SUBWAY' || mode === 'LIGHT_RAIL')
+            ? resolveSubwayLineColor(st.railSystem, st.regionType, st.lon, st.lat)
+            : null
+        const fill = isBigHub ? '#facc15' : subwayColor || MODE_COLORS[mode] || '#38bdf8'
 
         let b = stationBuckets.get(fill)
         if (!b) {

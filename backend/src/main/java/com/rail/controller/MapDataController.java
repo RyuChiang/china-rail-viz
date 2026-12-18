@@ -38,10 +38,12 @@ public class MapDataController {
             @RequestParam(required = false) Double minLon,
             @RequestParam(required = false) Double minLat,
             @RequestParam(required = false) Double maxLon,
-            @RequestParam(required = false) Double maxLat) {
+            @RequestParam(required = false) Double maxLat,
+            @RequestParam(defaultValue = "false") boolean includeUrban) {
         if ("detail".equalsIgnoreCase(level)
                 && minLon != null && minLat != null && maxLon != null && maxLat != null) {
-            String geo = railQueryService.queryOsmSegmentsInBbox(minLon, minLat, maxLon, maxLat, 12000);
+            String geo = railQueryService.queryOsmSegmentsInBbox(
+                    minLon, minLat, maxLon, maxLat, includeUrban, 25000);
             return ResponseEntity.ok(geo);
         }
 

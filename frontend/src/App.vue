@@ -103,7 +103,7 @@ async function loadOsmDetail(bbox) {
   if (!bbox || !osmMeta.value?.detailCount) return
   const seq = ++detailReqSeq
   try {
-    const data = await fetchOsmOverlay('detail', bbox)
+    const data = await fetchOsmOverlay('detail', bbox, Boolean(bbox.includeUrban))
     if (seq === detailReqSeq) {
       osmDetail.value = data ? markRaw(data) : null
     }

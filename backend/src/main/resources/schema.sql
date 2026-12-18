@@ -119,6 +119,8 @@ CREATE TABLE IF NOT EXISTS osm_rail_segment (
     min_lat DOUBLE NOT NULL,
     max_lat DOUBLE NOT NULL,
     length_km DOUBLE NOT NULL DEFAULT 0,
+    is_bridge INTEGER NOT NULL DEFAULT 0,
+    is_tunnel INTEGER NOT NULL DEFAULT 0,
     coords_json TEXT NOT NULL
 );
 

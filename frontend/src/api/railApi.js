@@ -41,13 +41,16 @@ export function fetchStationDetail(stationId) {
   return requestJson(`/api/stations/${stationId}/detail`)
 }
 
-export function fetchOsmOverlay(level = 'trunk', bbox = null) {
+export function fetchOsmOverlay(level = 'trunk', bbox = null, includeUrban = false) {
   const params = { level }
   if (bbox) {
     params.minLon = bbox.minLon.toFixed(5)
     params.minLat = bbox.minLat.toFixed(5)
     params.maxLon = bbox.maxLon.toFixed(5)
     params.maxLat = bbox.maxLat.toFixed(5)
+    if (level === 'detail') {
+      params.includeUrban = includeUrban ? 'true' : 'false'
+    }
   }
   return requestJson(`/api/map/osm-overlay${buildQuery(params)}`)
 }

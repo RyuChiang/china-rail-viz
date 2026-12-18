@@ -28,6 +28,10 @@ ALL_MAINLAND_HKM = [
     "sichuan", "tibet", "xinjiang", "yunnan", "zhejiang",
 ]
 
+CUSTOM_REGION_URLS = {
+    "laos": "https://download.geofabrik.de/asia/laos/laos-latest-free.shp.zip",
+}
+
 PRESETS = {
     "hkm": ["hong-kong", "macau"],
     "core": [
@@ -162,7 +166,10 @@ def download_one(region: str, direct: bool = False) -> tuple[str, bool, str, int
         mb = target.stat().st_size / (1024 * 1024)
         return region, True, f"已存在本地包（{mb:.2f} MB），跳过", 0, 0
 
-    url = f"https://download.geofabrik.de/asia/china/{region}/{region}-latest-free.shp.zip"
+    url = CUSTOM_REGION_URLS.get(
+        region,
+        f"https://download.geofabrik.de/asia/china/{region}/{region}-latest-free.shp.zip",
+    )
     opener = build_opener(direct)
 
     try:
