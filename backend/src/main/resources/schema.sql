@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS rail_train_stop (
 
 CREATE INDEX IF NOT EXISTS idx_stop_train_seq ON rail_train_stop(train_id, stop_seq);
 CREATE INDEX IF NOT EXISTS idx_stop_station ON rail_train_stop(station_id);
+CREATE INDEX IF NOT EXISTS idx_train_no ON rail_train(train_no);
+CREATE INDEX IF NOT EXISTS idx_train_type ON rail_train(train_type);
 
 
 -- 7. 全量 OSM 高精度轨道段表（支持 BBox 视口按需查询）
@@ -126,3 +128,13 @@ CREATE TABLE IF NOT EXISTS osm_rail_segment (
 
 CREATE INDEX IF NOT EXISTS idx_osm_seg_bbox ON osm_rail_segment(min_lon, max_lon, min_lat, max_lat);
 CREATE INDEX IF NOT EXISTS idx_osm_seg_region_mode ON osm_rail_segment(region, mode);
+
+
+-- 8. 车次相邻站间真实轨道路径缓存表（离线基于 OSM 轨道 A* 预计算）
+CREATE TABLE IF NOT EXISTS rail_stop_pair_route (
+    from_station_id INTEGER NOT NULL,
+    to_station_id INTEGER NOT NULL,
+    route_kind VARCHAR(8) NOT NULL,
+    coords_json TEXT NOT NULL,
+    PRIMARY KEY (from_station_id, to_station_id, route_kind)
+);

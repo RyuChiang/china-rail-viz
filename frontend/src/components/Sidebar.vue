@@ -51,7 +51,7 @@
               <input
                 v-model="trainKeyword"
                 class="search-input"
-                placeholder="输入车次或城市（如 G79、香港、THSR）"
+                placeholder="输入车次或站名（如 G1、Z21、N48、V3、TRA-408）"
                 @keyup.enter="loadTrains"
               />
               <button class="search-go" @click="loadTrains">检索</button>
@@ -117,6 +117,14 @@
             <div v-else class="result-list">
               <div v-if="trainLoading" class="empty-tip">正在检索车次...</div>
               <div v-else-if="trainList.length === 0" class="empty-tip">未找到匹配车次</div>
+              <div v-if="!trainLoading && trainTotal > 0" class="limit-tip">
+                <template v-if="trainTotal > trainList.length">
+                  共 {{ trainTotal }} 趟，当前显示前 {{ trainList.length }} 趟（输入车次或站名可精准检索）
+                </template>
+                <template v-else>
+                  共 {{ trainTotal }} 趟匹配车次
+                </template>
+              </div>
               <div
                 v-for="item in trainList"
                 :key="item.id"
@@ -238,6 +246,14 @@
             <div v-else class="result-list">
               <div v-if="stationLoading" class="empty-tip">正在检索站点...</div>
               <div v-else-if="stationList.length === 0" class="empty-tip">未找到匹配站点</div>
+              <div v-if="!stationLoading && stationTotal > 0" class="limit-tip">
+                <template v-if="stationTotal > stationList.length">
+                  共 {{ stationTotal }} 座，当前显示前 {{ stationList.length }} 座
+                </template>
+                <template v-else>
+                  共 {{ stationTotal }} 座匹配站点
+                </template>
+              </div>
               <div
                 v-for="st in stationList"
                 :key="st.id"
@@ -377,12 +393,14 @@ const tabs = [
 const trainKeyword = ref('')
 const selectedTrainType = ref('')
 const trainList = ref([])
+const trainTotal = ref(0)
 const trainLoading = ref(false)
 
 const stationKeyword = ref('')
 const selectedStationRegion = ref('')
 const selectedStationMode = ref('')
 const stationList = ref([])
+const stationTotal = ref(0)
 const stationLoading = ref(false)
 
 const stationRegions = [
@@ -390,18 +408,20 @@ const stationRegions = [
   { label: '大陆', value: 'MAINLAND' },
   { label: '香港', value: 'HK' },
   { label: '澳门', value: 'MO' },
-  { label: '台湾', value: 'TW' }
+  { label: '台湾', value: 'TW' },
+  { label: '老挝', value: 'LA' }
 ]
 
 const stationModes = computed(() => getStationFilterModes(selectedStationRegion.value))
 
 const trainTypes = [
   { label: '全部', value: '' },
-  { label: 'G高铁', value: 'G' },
+  { label: 'G高铁', value: 'G,X' },
   { label: 'D动车', value: 'D' },
-  { label: 'C城际', value: 'C' },
-  { label: 'Z/T/K', value: 'Z' },
-  { label: '台铁/台高', value: 'THSR' }
+  { label: 'C/S城际', value: 'C,S' },
+  { label: 'Z/N/V普速', value: 'Z,N,V,T,K,Y,P' },
+  { label: '台铁', value: 'TRA' },
+  { label: '台湾高铁', value: 'THSR' }
 ]
 
 function regionLabel(reg) {
@@ -418,12 +438,20 @@ function formatDuration(minutes) {
 async function loadTrains() {
   trainLoading.value = true
   try {
-    trainList.value = await searchTrains({
+    const res = await searchTrains({
       keyword: trainKeyword.value,
       trainType: selectedTrainType.value
     })
+    if (Array.isArray(res)) {
+      trainList.value = res
+      trainTotal.value = res.length
+    } else {
+      trainList.value = res?.items || []
+      trainTotal.value = Number(res?.total ?? trainList.value.length)
+    }
   } catch {
     trainList.value = []
+    trainTotal.value = 0
   } finally {
     trainLoading.value = false
   }
@@ -432,13 +460,21 @@ async function loadTrains() {
 async function loadStations() {
   stationLoading.value = true
   try {
-    stationList.value = await searchStations({
+    const res = await searchStations({
       keyword: stationKeyword.value,
       transportMode: selectedStationMode.value,
       regionType: selectedStationRegion.value
     })
+    if (Array.isArray(res)) {
+      stationList.value = res
+      stationTotal.value = res.length
+    } else {
+      stationList.value = res?.items || []
+      stationTotal.value = Number(res?.total ?? stationList.value.length)
+    }
   } catch {
     stationList.value = []
+    stationTotal.value = 0
   } finally {
     stationLoading.value = false
   }
@@ -680,6 +716,16 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.limit-tip {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px dashed rgba(56, 189, 248, 0.3);
+  border-radius: 6px;
+  padding: 6px 8px;
+  text-align: center;
 }
 
 .result-item {

@@ -84,22 +84,10 @@ public class RailQueryService {
     }
 
     /**
-     * 按车次号、起终点或经停站关键词检索车次
+     * 按车次号、起终点或经停站关键词检索车次（返回当前筛选条件下的真实总数 + 前 100 条明细）
      */
-    public List<Map<String, Object>> searchTrains(String keyword, String trainType, String regionType) {
-        StringBuilder sql = new StringBuilder("""
-                SELECT t.id,
-                       t.train_no AS trainNo,
-                       t.train_type AS trainType,
-                       t.total_duration_min AS totalDurationMin,
-                       t.total_distance_km AS totalDistanceKm,
-                       t.region_type AS regionType,
-                       so.id AS originStationId,
-                       so.name AS originStationName,
-                       so.city AS originCity,
-                       sd.id AS destStationId,
-                       sd.name AS destStationName,
-                       sd.city AS destCity
+    public Map<String, Object> searchTrains(String keyword, String trainType, String regionType) {
+        StringBuilder where = new StringBuilder("""
                 FROM rail_train t
                 LEFT JOIN rail_station so ON t.origin_station_id = so.id
                 LEFT JOIN rail_station sd ON t.dest_station_id = sd.id
@@ -107,9 +95,10 @@ public class RailQueryService {
                 """);
 
         List<Object> params = new ArrayList<>();
-        if (keyword != null && !keyword.isBlank()) {
-            String like = "%" + keyword.trim() + "%";
-            sql.append("""
+        String kwTrim = keyword == null ? "" : keyword.trim();
+        if (!kwTrim.isEmpty()) {
+            String like = "%" + kwTrim + "%";
+            where.append("""
                      AND (
                          UPPER(t.train_no) LIKE UPPER(?)
                          OR so.name LIKE ?
@@ -129,16 +118,70 @@ public class RailQueryService {
             }
         }
         if (trainType != null && !trainType.isBlank()) {
-            sql.append(" AND t.train_type = ?");
-            params.add(trainType.trim());
+            String[] parts = trainType.split(",");
+            List<String> types = new ArrayList<>();
+            for (String p : parts) {
+                String trimmed = p.trim();
+                if (!trimmed.isEmpty()) {
+                    types.add(trimmed);
+                }
+            }
+            if (types.size() == 1) {
+                where.append(" AND t.train_type = ?");
+                params.add(types.get(0));
+            } else if (types.size() > 1) {
+                where.append(" AND t.train_type IN (");
+                for (int i = 0; i < types.size(); i++) {
+                    if (i > 0) where.append(',');
+                    where.append('?');
+                    params.add(types.get(i));
+                }
+                where.append(')');
+            }
         }
         if (regionType != null && !regionType.isBlank()) {
-            sql.append(" AND t.region_type = ?");
+            where.append(" AND t.region_type = ?");
             params.add(regionType.trim());
         }
-        sql.append(" ORDER BY t.id ASC");
 
-        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + where, Long.class, params.toArray());
+
+        StringBuilder listSql = new StringBuilder("""
+                SELECT t.id,
+                       t.train_no AS trainNo,
+                       t.train_type AS trainType,
+                       t.total_duration_min AS totalDurationMin,
+                       t.total_distance_km AS totalDistanceKm,
+                       t.region_type AS regionType,
+                       so.id AS originStationId,
+                       so.name AS originStationName,
+                       so.city AS originCity,
+                       sd.id AS destStationId,
+                       sd.name AS destStationName,
+                       sd.city AS destCity
+                """).append(where);
+
+        List<Object> listParams = new ArrayList<>(params);
+        if (!kwTrim.isEmpty()) {
+            listSql.append("""
+                     ORDER BY CASE
+                         WHEN UPPER(t.train_no) = UPPER(?) THEN 0
+                         WHEN UPPER(t.train_no) LIKE UPPER(?) THEN 1
+                         ELSE 2
+                     END, t.total_distance_km DESC, t.train_no ASC
+                     LIMIT 100
+                    """);
+            listParams.add(kwTrim);
+            listParams.add(kwTrim + "%");
+        } else {
+            listSql.append(" ORDER BY t.total_distance_km DESC, t.id ASC LIMIT 100");
+        }
+
+        List<Map<String, Object>> items = jdbcTemplate.queryForList(listSql.toString(), listParams.toArray());
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("total", total == null ? items.size() : total);
+        res.put("items", items);
+        return res;
     }
 
     /**
@@ -192,14 +235,109 @@ public class RailQueryService {
                 """, trainId);
 
         train.put("stops", stops);
-        train.put("routeCoords", buildTrainRouteCoords(stops));
+        train.put("routeCoords", buildTrainRouteCoords(stops, (String) train.get("trainType")));
         return train;
     }
 
-    private List<double[]> buildTrainRouteCoords(List<Map<String, Object>> stops) {
+    private List<double[]> buildTrainRouteCoords(List<Map<String, Object>> stops, String trainType) {
         if (stops.size() < 2) {
             return List.of();
         }
+        String preferKind = ("G".equalsIgnoreCase(trainType)
+                || "D".equalsIgnoreCase(trainType)
+                || "C".equalsIgnoreCase(trainType)
+                || "X".equalsIgnoreCase(trainType)
+                || "THSR".equalsIgnoreCase(trainType)) ? "HSR" : "RAIL";
+        String altKind = "HSR".equals(preferKind) ? "RAIL" : "HSR";
+
+        // 1. 优先查询预计算的 OSM 真实站间轨道表（毫秒级）
+        Map<String, List<double[]>> cachedPairs = loadCachedPairRoutes(stops);
+        boolean needEdgeFallback = false;
+        for (int i = 0; i < stops.size() - 1; i++) {
+            long src = ((Number) stops.get(i).get("stationId")).longValue();
+            long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
+            long a = Math.min(src, dst);
+            long b = Math.max(src, dst);
+            if (!cachedPairs.containsKey(a + "_" + b + "_" + preferKind)
+                    && !cachedPairs.containsKey(a + "_" + b + "_" + altKind)) {
+                needEdgeFallback = true;
+                break;
+            }
+        }
+
+        Map<Long, List<EdgeSeg>> adj = needEdgeFallback ? loadSeedEdgeGraph() : Map.of();
+
+        List<double[]> route = new ArrayList<>();
+        for (int i = 0; i < stops.size() - 1; i++) {
+            long src = ((Number) stops.get(i).get("stationId")).longValue();
+            long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
+            long a = Math.min(src, dst);
+            long b = Math.max(src, dst);
+
+            List<double[]> segCoords = cachedPairs.get(a + "_" + b + "_" + preferKind);
+            if (segCoords == null) {
+                segCoords = cachedPairs.get(a + "_" + b + "_" + altKind);
+            }
+            if (segCoords != null && segCoords.size() >= 2) {
+                if (src > dst) {
+                    List<double[]> rev = new ArrayList<>(segCoords);
+                    Collections.reverse(rev);
+                    segCoords = rev;
+                }
+            } else {
+                segCoords = adj.isEmpty() ? List.of() : shortestEdgeCoords(adj, src, dst);
+                if (segCoords.isEmpty()) {
+                    double lon1 = ((Number) stops.get(i).get("lon")).doubleValue();
+                    double lat1 = ((Number) stops.get(i).get("lat")).doubleValue();
+                    double lon2 = ((Number) stops.get(i + 1).get("lon")).doubleValue();
+                    double lat2 = ((Number) stops.get(i + 1).get("lat")).doubleValue();
+                    segCoords = List.of(new double[]{lon1, lat1}, new double[]{lon2, lat2});
+                }
+            }
+            for (int k = 0; k < segCoords.size(); k++) {
+                if (k == 0 && !route.isEmpty()) {
+                    continue;
+                }
+                route.add(segCoords.get(k));
+            }
+        }
+        return route;
+    }
+
+    private Map<String, List<double[]>> loadCachedPairRoutes(List<Map<String, Object>> stops) {
+        Map<String, List<double[]>> map = new HashMap<>();
+        try {
+            StringBuilder where = new StringBuilder();
+            List<Object> params = new ArrayList<>();
+            for (int i = 0; i < stops.size() - 1; i++) {
+                long src = ((Number) stops.get(i).get("stationId")).longValue();
+                long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
+                if (i > 0) {
+                    where.append(" OR ");
+                }
+                where.append("(from_station_id = ? AND to_station_id = ?)");
+                params.add(Math.min(src, dst));
+                params.add(Math.max(src, dst));
+            }
+            String sql = "SELECT from_station_id AS fromId, to_station_id AS toId, route_kind AS kind, coords_json AS coordsJson "
+                    + "FROM rail_stop_pair_route WHERE " + where;
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, params.toArray());
+            for (Map<String, Object> r : rows) {
+                long a = ((Number) r.get("fromId")).longValue();
+                long b = ((Number) r.get("toId")).longValue();
+                String kind = (String) r.get("kind");
+                List<double[]> pts = parseCoordsArray((String) r.get("coordsJson"));
+                if (pts.size() >= 2) {
+                    map.put(a + "_" + b + "_" + kind, pts);
+                }
+            }
+        } catch (Exception ignored) {
+            // 尚未预计算该表时平滑降级
+        }
+        return map;
+    }
+
+    private Map<Long, List<EdgeSeg>> loadSeedEdgeGraph() {
         List<Map<String, Object>> edges = jdbcTemplate.queryForList("""
                 SELECT from_station_id AS fromId,
                        to_station_id AS toId,
@@ -224,27 +362,28 @@ public class RailQueryService {
                 adj.computeIfAbsent(v, k -> new ArrayList<>()).add(new EdgeSeg(u, dur, rev));
             }
         }
+        return adj;
+    }
 
-        List<double[]> route = new ArrayList<>();
-        for (int i = 0; i < stops.size() - 1; i++) {
-            long src = ((Number) stops.get(i).get("stationId")).longValue();
-            long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
-            List<double[]> segCoords = shortestEdgeCoords(adj, src, dst);
-            if (segCoords.isEmpty()) {
-                double lon1 = ((Number) stops.get(i).get("lon")).doubleValue();
-                double lat1 = ((Number) stops.get(i).get("lat")).doubleValue();
-                double lon2 = ((Number) stops.get(i + 1).get("lon")).doubleValue();
-                double lat2 = ((Number) stops.get(i + 1).get("lat")).doubleValue();
-                segCoords = List.of(new double[]{lon1, lat1}, new double[]{lon2, lat2});
-            }
-            for (int k = 0; k < segCoords.size(); k++) {
-                if (k == 0 && !route.isEmpty()) {
-                    continue;
-                }
-                route.add(segCoords.get(k));
-            }
+    private List<double[]> parseCoordsArray(String coordsJson) {
+        if (coordsJson == null || coordsJson.isBlank()) {
+            return List.of();
         }
-        return route;
+        try {
+            JsonNode arr = objectMapper.readTree(coordsJson);
+            if (arr == null || !arr.isArray()) {
+                return List.of();
+            }
+            List<double[]> pts = new ArrayList<>(arr.size());
+            for (JsonNode pt : arr) {
+                if (pt.isArray() && pt.size() >= 2) {
+                    pts.add(new double[]{pt.get(0).asDouble(), pt.get(1).asDouble()});
+                }
+            }
+            return pts;
+        } catch (Exception ignored) {
+            return List.of();
+        }
     }
 
     private List<double[]> shortestEdgeCoords(Map<Long, List<EdgeSeg>> adj, long src, long dst) {
@@ -326,10 +465,31 @@ public class RailQueryService {
     private record EdgeSeg(long toId, double durationMin, List<double[]> coords) {}
 
     /**
-     * 按站名、城市、制式或区域检索站点
+     * 按站名、城市、制式或区域检索站点（返回当前筛选条件下的真实总数 + 前 100 条明细）
      */
-    public List<Map<String, Object>> searchStations(String keyword, String transportMode, String regionType) {
-        StringBuilder sql = new StringBuilder("""
+    public Map<String, Object> searchStations(String keyword, String transportMode, String regionType) {
+        StringBuilder where = new StringBuilder("FROM rail_station WHERE 1=1");
+
+        List<Object> params = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim() + "%";
+            where.append(" AND (name LIKE ? OR city LIKE ? OR province LIKE ? OR UPPER(code) LIKE UPPER(?))");
+            params.add(like);
+            params.add(like);
+            params.add(like);
+            params.add(like);
+        }
+        if (transportMode != null && !transportMode.isBlank()) {
+            where.append(" AND transport_mode = ?");
+            params.add(transportMode.trim());
+        }
+        if (regionType != null && !regionType.isBlank()) {
+            where.append(" AND region_type = ?");
+            params.add(regionType.trim());
+        }
+
+        Long total = jdbcTemplate.queryForObject("SELECT COUNT(*) " + where, Long.class, params.toArray());
+        String listSql = """
                 SELECT id, code, name, city, province,
                        region_type AS regionType,
                        transport_mode AS transportMode,
@@ -337,30 +497,13 @@ public class RailQueryService {
                        lon, lat,
                        is_hub AS isHub,
                        hub_level AS hubLevel
-                FROM rail_station
-                WHERE 1=1
-                """);
+                """ + where + " ORDER BY hub_level DESC, is_hub DESC, id ASC LIMIT 100";
 
-        List<Object> params = new ArrayList<>();
-        if (keyword != null && !keyword.isBlank()) {
-            String like = "%" + keyword.trim() + "%";
-            sql.append(" AND (name LIKE ? OR city LIKE ? OR province LIKE ? OR UPPER(code) LIKE UPPER(?))");
-            params.add(like);
-            params.add(like);
-            params.add(like);
-            params.add(like);
-        }
-        if (transportMode != null && !transportMode.isBlank()) {
-            sql.append(" AND transport_mode = ?");
-            params.add(transportMode.trim());
-        }
-        if (regionType != null && !regionType.isBlank()) {
-            sql.append(" AND region_type = ?");
-            params.add(regionType.trim());
-        }
-        sql.append(" ORDER BY hub_level DESC, is_hub DESC, id ASC LIMIT 100");
-
-        return jdbcTemplate.queryForList(sql.toString(), params.toArray());
+        List<Map<String, Object>> items = jdbcTemplate.queryForList(listSql, params.toArray());
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("total", total == null ? items.size() : total);
+        res.put("items", items);
+        return res;
     }
 
     /**
@@ -432,6 +575,7 @@ public class RailQueryService {
                 LEFT JOIN rail_station sd ON t.dest_station_id = sd.id
                 WHERE ts.station_id = ?
                 ORDER BY ts.depart_time ASC, t.train_no ASC
+                LIMIT 200
                 """, stationId);
 
         station.put("lines", lines);

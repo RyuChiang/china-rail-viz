@@ -25,7 +25,7 @@ public class SearchController {
     }
 
     @GetMapping("/trains")
-    public List<Map<String, Object>> searchTrains(
+    public Map<String, Object> searchTrains(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String trainType,
             @RequestParam(required = false) String regionType) {
@@ -42,7 +42,7 @@ public class SearchController {
     }
 
     @GetMapping("/stations")
-    public List<Map<String, Object>> searchStations(
+    public Map<String, Object> searchStations(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String transportMode,
             @RequestParam(required = false) String regionType) {
