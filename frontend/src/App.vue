@@ -14,6 +14,8 @@
       :active-transfer-plan="activeTransferPlan"
       :active-isochrone="activeIsochrone"
       :active-topology="activeTopology"
+      :active-corridor="activeCorridor"
+      :hover-sample="hoverProfileSample"
       :focus-target="focusTarget"
       :sidebar-collapsed="sidebarCollapsed"
       @station-click="handleSelectStation"
@@ -35,8 +37,22 @@
       @select-transfer-plan="handleSelectTransferPlan"
       @update-isochrone="handleUpdateIsochrone"
       @update-topology="handleUpdateTopology"
+      @update-marey="handleUpdateMarey"
+      @update-profile="handleUpdateProfile"
       @focus-point="handleFocusPoint"
       @clear-highlight="clearHighlight"
+    />
+    <EngineeringDock
+      :marey-data="mareyData"
+      :profile-data="profileData"
+      :active-view="dockView"
+      :open="dockOpen"
+      :sidebar-collapsed="sidebarCollapsed"
+      @update:active-view="dockView = $event"
+      @close="dockOpen = false"
+      @select-train="handleSelectTrain"
+      @focus-point="handleFocusPoint"
+      @hover-sample="hoverProfileSample = $event"
     />
   </div>
 </template>
@@ -45,6 +61,7 @@
 import { markRaw, onMounted, reactive, ref, shallowRef } from 'vue'
 import RailMap from './components/RailMap.vue'
 import Sidebar from './components/Sidebar.vue'
+import EngineeringDock from './components/EngineeringDock.vue'
 import {
   fetchMapNetwork,
   fetchOsmMeta,
@@ -62,6 +79,12 @@ const selectedStation = shallowRef(null)
 const activeTransferPlan = shallowRef(null)
 const activeIsochrone = shallowRef(null)
 const activeTopology = shallowRef(null)
+const activeCorridor = shallowRef(null)
+const mareyData = shallowRef(null)
+const profileData = shallowRef(null)
+const dockView = ref('marey')
+const dockOpen = ref(false)
+const hoverProfileSample = shallowRef(null)
 const focusTarget = shallowRef(null)
 
 const systemInfo = reactive({
@@ -177,7 +200,34 @@ function handleUpdateTopology(payload) {
   selectedStation.value = null
   activeTransferPlan.value = null
   activeIsochrone.value = null
+  activeCorridor.value = null
   activeTopology.value = payload ? markRaw(payload) : null
+}
+
+function handleUpdateMarey(payload) {
+  if (!payload) return
+  const raw = markRaw(payload)
+  mareyData.value = raw
+  dockView.value = 'marey'
+  dockOpen.value = true
+  selectedTrain.value = null
+  selectedStation.value = null
+  activeTransferPlan.value = null
+  activeIsochrone.value = null
+  activeTopology.value = null
+  activeCorridor.value = raw
+}
+
+async function handleUpdateProfile(payload) {
+  if (!payload) return
+  const raw = markRaw(payload)
+  profileData.value = raw
+  dockView.value = 'profile'
+  dockOpen.value = true
+  activeCorridor.value = null
+  if (!selectedTrain.value || selectedTrain.value.trainNo !== raw.trainNo) {
+    await handleSelectTrain(raw.trainNo)
+  }
 }
 
 function handleFocusPoint(pt) {
@@ -191,6 +241,8 @@ function clearHighlight() {
   activeTransferPlan.value = null
   activeIsochrone.value = null
   activeTopology.value = null
+  activeCorridor.value = null
+  hoverProfileSample.value = null
 }
 
 onMounted(() => {

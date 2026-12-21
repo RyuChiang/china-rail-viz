@@ -8,8 +8,11 @@
       <code>rail.map.tianditu-key</code> 后刷新页面。
     </div>
 
-    <!-- 选中车次/站点/换乘/等时圈/拓扑时的顶部快捷清除条 -->
-    <div v-if="selectedTrain || selectedStation || activeTransferPlan || activeIsochrone || activeTopology" class="highlight-banner">
+    <!-- 选中车次/站点/换乘/等时圈/拓扑/走廊时的顶部快捷清除条 -->
+    <div
+      v-if="selectedTrain || selectedStation || activeTransferPlan || activeIsochrone || activeTopology || activeCorridor"
+      class="highlight-banner"
+    >
       <span v-if="selectedTrain">
         正在高亮车次：<strong>{{ selectedTrain.trainNo }}</strong>
         （{{ selectedTrain.originStationName }} → {{ selectedTrain.destStationName }}，共
@@ -43,6 +46,11 @@
           中断仿真：封锁 <strong>{{ activeTopology.disruption?.blockedStation?.name }}</strong> ·
           波及 {{ activeTopology.disruption?.affectedTrainCount || 0 }} 趟车次
         </template>
+      </span>
+      <span v-else-if="activeCorridor">
+        运行图走廊：<strong>{{ activeCorridor.fromStationName }} ↔ {{ activeCorridor.toStationName }}</strong>
+        （{{ activeCorridor.summary?.totalKm }} km · 全天 {{ activeCorridor.summary?.totalTrains }} 趟 ·
+        快车越行 {{ activeCorridor.summary?.overtakeCount }} 次）
       </span>
       <button class="banner-clear-btn" @click="$emit('clear-highlight')">清除高亮</button>
     </div>
@@ -168,6 +176,8 @@ const props = defineProps({
   activeTransferPlan: { type: Object, default: null },
   activeIsochrone: { type: Object, default: null },
   activeTopology: { type: Object, default: null },
+  activeCorridor: { type: Object, default: null },
+  hoverSample: { type: Object, default: null },
   focusTarget: { type: Object, default: null },
   sidebarCollapsed: { type: Boolean, default: false }
 })
@@ -179,6 +189,7 @@ let map = null
 let activeBaseGroup = null
 let railCanvasLayer = null
 let highlightLayerGroup = null
+let cursorLayerGroup = null
 let hoverTooltip = null
 let lastDetailBounds = null
 let lastDetailIncludeUrban = false
@@ -303,7 +314,8 @@ function syncCanvasState() {
         props.selectedStation ||
         props.activeTransferPlan ||
         props.activeIsochrone ||
-        props.activeTopology
+        props.activeTopology ||
+        props.activeCorridor
     ),
     globalLayers: {
       hub: globalLayers.hub,
@@ -744,7 +756,78 @@ function renderHighlight() {
     }
 
     map.flyTo([st.lat, st.lon], Math.max(map.getZoom(), 9), { duration: 0.7 })
+    return
   }
+
+  // 6. 列车运行图走廊轴线高亮
+  if (props.activeCorridor?.stations?.length >= 2) {
+    const cSts = props.activeCorridor.stations
+    const latlngs =
+      props.activeCorridor.corridorCoords?.length >= 2
+        ? props.activeCorridor.corridorCoords.map(([lon, lat]) => [lat, lon])
+        : cSts.map((s) => [s.lat, s.lon])
+
+    L.polyline(latlngs, { color: '#0f172a', weight: 7, opacity: 0.45 }).addTo(highlightLayerGroup)
+    L.polyline(latlngs, { color: '#38bdf8', weight: 4, opacity: 0.95 }).addTo(highlightLayerGroup)
+
+    cSts.forEach((s, idx) => {
+      const isEnd = idx === 0 || idx === cSts.length - 1
+      L.circleMarker([s.lat, s.lon], {
+        radius: isEnd ? 7.5 : 4.8,
+        color: '#0f172a',
+        weight: 1.8,
+        fillColor: isEnd ? '#ef4444' : '#38bdf8',
+        fillOpacity: 1
+      })
+        .bindTooltip(`${s.name}（K${s.km} km）`, { direction: 'top', permanent: isEnd })
+        .on('click', () => emit('station-click', s.stationId))
+        .addTo(highlightLayerGroup)
+    })
+
+    map.fitBounds(L.latLngBounds(latlngs), {
+      paddingTopLeft: [390, 60],
+      paddingBottomRight: [270, 340],
+      maxZoom: 8
+    })
+  }
+}
+
+function renderProfileCursor(sample) {
+  if (!map || !cursorLayerGroup) return
+  cursorLayerGroup.clearLayers()
+  if (!sample || sample.lat == null || sample.lon == null) return
+
+  const color = sample.type === 'TUNNEL' ? '#c084fc' : sample.type === 'BRIDGE' ? '#f59e0b' : '#38bdf8'
+  const structTxt =
+    sample.type === 'TUNNEL'
+      ? ` · 隧道(${sample.name || '穿山段'})`
+      : sample.type === 'BRIDGE'
+        ? ` · 大桥(${sample.name || '高架段'})`
+        : ''
+
+  L.circleMarker([sample.lat, sample.lon], {
+    radius: 13,
+    color,
+    weight: 2,
+    fillColor: color,
+    fillOpacity: 0.28,
+    interactive: false
+  }).addTo(cursorLayerGroup)
+
+  L.circleMarker([sample.lat, sample.lon], {
+    radius: 5.5,
+    color: '#ffffff',
+    weight: 2,
+    fillColor: '#ef4444',
+    fillOpacity: 1,
+    interactive: false
+  })
+    .bindTooltip(`K${sample.km} km · 地表 ${sample.terrainM}m / 轨面 ${sample.trackM}m${structTxt}`, {
+      permanent: true,
+      direction: 'top',
+      offset: [0, -8]
+    })
+    .addTo(cursorLayerGroup)
 }
 
 function switchBaseLayer(modeId) {
@@ -773,6 +856,7 @@ onMounted(() => {
 
   railCanvasLayer = createRailCanvasLayer().addTo(map)
   highlightLayerGroup = L.layerGroup().addTo(map)
+  cursorLayerGroup = L.layerGroup().addTo(map)
   hoverTooltip = L.tooltip({ direction: 'top', offset: [0, -6] })
 
   map.on('zoomend', () => {
@@ -882,11 +966,19 @@ watch(
     props.selectedStation,
     props.activeTransferPlan,
     props.activeIsochrone,
-    props.activeTopology
+    props.activeTopology,
+    props.activeCorridor
   ],
   () => {
     syncCanvasState()
     renderHighlight()
+  }
+)
+
+watch(
+  () => props.hoverSample,
+  (s) => {
+    renderProfileCursor(s)
   }
 )
 

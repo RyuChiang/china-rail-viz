@@ -86,3 +86,15 @@ export function fetchDashboardStats(refresh = false) {
 export function getStationsExportUrl(regionType = '') {
   return `/api/stats/export/stations${buildQuery({ regionType })}`
 }
+
+export function fetchPresetCorridors() {
+  return requestJson('/api/engineering/corridors')
+}
+
+export function fetchMareyGraph(params) {
+  return requestJson(`/api/engineering/marey${buildQuery(params)}`)
+}
+
+export function fetchTrainElevationProfile(trainNo) {
+  return requestJson(`/api/engineering/profile/${encodeURIComponent(trainNo)}`)
+}

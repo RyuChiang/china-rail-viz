@@ -32,9 +32,10 @@ Thumbs.db
 # Raw OSM cache
 scripts/data/raw/
 
-# Generated OSM data & Python cache
+# Generated OSM data, DEM cache & Python cache
 backend/data/*.geojson
 backend/data/osm_meta.json
+backend/data/dem_cache/
 __pycache__/
 *.pyc
 *.pyo

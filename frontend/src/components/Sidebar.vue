@@ -84,6 +84,9 @@
                 <span>历时 {{ formatDuration(selectedTrain.totalDurationMin) }}</span>
                 <span>经停 {{ selectedTrain.stops?.length || 0 }} 站</span>
               </div>
+              <button class="profile-jump-btn" @click="jumpToTrainProfile(selectedTrain.trainNo)">
+                ⛰ 查看海拔地形 &amp; 桥隧工程纵剖面
+              </button>
               <div class="stop-table-wrap">
                 <table class="stop-table">
                   <thead>
@@ -298,7 +301,17 @@
           @clear-highlight="$emit('clear-highlight')"
         />
 
-        <!-- 5. 数据管理与 ECharts 统计看板 -->
+        <!-- 5. 列车运行图（马兰图）与海拔桥隧纵剖面 -->
+        <EngineeringPanel
+          v-else-if="activeTab === 'engineering'"
+          :external-profile-train-no="internalProfileTrain"
+          @update-marey="$emit('update-marey', $event)"
+          @update-profile="$emit('update-profile', $event)"
+          @select-train="$emit('select-train', $event)"
+          @focus-point="$emit('focus-point', $event)"
+        />
+
+        <!-- 6. 数据管理与 ECharts 统计看板 -->
         <DashboardPanel v-else :stats="systemInfo.stats" />
       </section>
 
@@ -324,6 +337,7 @@ import { searchStations, searchTrains } from '../api/railApi'
 import TransferPanel from './TransferPanel.vue'
 import IsochronePanel from './IsochronePanel.vue'
 import TopologyPanel from './TopologyPanel.vue'
+import EngineeringPanel from './EngineeringPanel.vue'
 import DashboardPanel from './DashboardPanel.vue'
 import {
   getRegionLabel,
@@ -348,18 +362,22 @@ const emit = defineEmits([
   'select-transfer-plan',
   'update-isochrone',
   'update-topology',
+  'update-marey',
+  'update-profile',
   'focus-point',
   'clear-highlight',
   'update:active-search-mode'
 ])
 
 const activeTab = ref('search')
+const internalProfileTrain = ref('')
 
 const tabs = [
   { id: 'search', label: '车次/站点' },
   { id: 'transfer', label: '联合换乘' },
   { id: 'isochrone', label: '等时圈' },
   { id: 'topology', label: '拓扑仿真' },
+  { id: 'engineering', label: '运行图/剖面' },
   { id: 'manage', label: '数据管理' }
 ]
 
@@ -472,10 +490,19 @@ function selectStationModeFilter(val) {
   loadStations()
 }
 
+function jumpToTrainProfile(trainNo) {
+  if (!trainNo) return
+  internalProfileTrain.value = ''
+  setTimeout(() => {
+    internalProfileTrain.value = trainNo
+  }, 0)
+  activeTab.value = 'engineering'
+}
+
 watch(
   () => [props.selectedTrain, props.selectedStation],
   ([t, s]) => {
-    if (t || s) {
+    if ((t || s) && activeTab.value !== 'engineering') {
       activeTab.value = 'search'
     }
   }
@@ -763,6 +790,22 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.profile-jump-btn {
+  border: 1px solid rgba(168, 85, 247, 0.55);
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: center;
+}
+
+.profile-jump-btn:hover {
+  background: rgba(168, 85, 247, 0.28);
 }
 
 .detail-header {
