@@ -70,3 +70,19 @@ export function fetchTransferPlan(params) {
 export function fetchIsochroneAnalysis(params) {
   return requestJson(`/api/analysis/isochrone${buildQuery(params)}`)
 }
+
+export function fetchTopologyHubs(params = {}) {
+  return requestJson(`/api/analysis/topology/hubs${buildQuery(params)}`)
+}
+
+export function fetchDisruptionSim(params) {
+  return requestJson(`/api/analysis/topology/disrupt${buildQuery(params)}`)
+}
+
+export function fetchDashboardStats(refresh = false) {
+  return requestJson(`/api/stats/dashboard${refresh ? '?refresh=true' : ''}`)
+}
+
+export function getStationsExportUrl(regionType = '') {
+  return `/api/stats/export/stations${buildQuery({ regionType })}`
+}

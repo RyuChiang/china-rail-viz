@@ -290,48 +290,16 @@
           @clear-highlight="$emit('clear-highlight')"
         />
 
-        <!-- 4. 拓扑与中断仿真（第 4 步接入） -->
-        <div v-else-if="activeTab === 'topology'" class="panel-card">
-          <h3>路网枢纽拓扑评估 &amp; 区间中断仿真</h3>
-          <p class="desc">
-            基于度中心性与 Brandes 介数中心性量化全国咽喉枢纽；支持人工封锁任意铁路/地铁区间，自动评估受影响车次并给出绕行方案。
-          </p>
-          <div class="placeholder-box">第 4 步接入拓扑指标计算与中断推演</div>
-        </div>
+        <!-- 4. 拓扑与中断仿真 -->
+        <TopologyPanel
+          v-else-if="activeTab === 'topology'"
+          @update-topology="$emit('update-topology', $event)"
+          @focus-point="$emit('focus-point', $event)"
+          @clear-highlight="$emit('clear-highlight')"
+        />
 
-        <!-- 5. 数据管理 -->
-        <div v-else class="panel-card">
-          <h3>基础数据管理与路网统计</h3>
-          <p class="desc">
-            当前已完成中国大陆与港澳台多制式轨道交通数据清洗入库，后续第 5 步将开放线网增删改查与 ECharts 统计看板。
-          </p>
-          <div class="stats-grid">
-            <div class="stat-item">
-              <span class="stat-num">{{ systemInfo.stats.stations }}</span>
-              <span class="stat-label">站点总数</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-num">{{ systemInfo.stats.lines }}</span>
-              <span class="stat-label">线路总数</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-num">{{ systemInfo.stats.edges }}</span>
-              <span class="stat-label">运行边</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-num">{{ systemInfo.stats.transferEdges }}</span>
-              <span class="stat-label">换乘边</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-num">{{ systemInfo.stats.trains }}</span>
-              <span class="stat-label">车次总数</span>
-            </div>
-            <div class="stat-item">
-              <span class="stat-num">{{ systemInfo.stats.trainStops }}</span>
-              <span class="stat-label">经停记录</span>
-            </div>
-          </div>
-        </div>
+        <!-- 5. 数据管理与 ECharts 统计看板 -->
+        <DashboardPanel v-else :stats="systemInfo.stats" />
       </section>
 
       <!-- 底部后端状态 -->
@@ -355,6 +323,8 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { searchStations, searchTrains } from '../api/railApi'
 import TransferPanel from './TransferPanel.vue'
 import IsochronePanel from './IsochronePanel.vue'
+import TopologyPanel from './TopologyPanel.vue'
+import DashboardPanel from './DashboardPanel.vue'
 import {
   getRegionLabel,
   getStationDisplaySystem,
@@ -377,6 +347,7 @@ const emit = defineEmits([
   'select-station',
   'select-transfer-plan',
   'update-isochrone',
+  'update-topology',
   'focus-point',
   'clear-highlight',
   'update:active-search-mode'

@@ -13,6 +13,7 @@
       :selected-station="selectedStation"
       :active-transfer-plan="activeTransferPlan"
       :active-isochrone="activeIsochrone"
+      :active-topology="activeTopology"
       :focus-target="focusTarget"
       :sidebar-collapsed="sidebarCollapsed"
       @station-click="handleSelectStation"
@@ -33,6 +34,7 @@
       @select-station="handleSelectStation"
       @select-transfer-plan="handleSelectTransferPlan"
       @update-isochrone="handleUpdateIsochrone"
+      @update-topology="handleUpdateTopology"
       @focus-point="handleFocusPoint"
       @clear-highlight="clearHighlight"
     />
@@ -59,6 +61,7 @@ const selectedTrain = shallowRef(null)
 const selectedStation = shallowRef(null)
 const activeTransferPlan = shallowRef(null)
 const activeIsochrone = shallowRef(null)
+const activeTopology = shallowRef(null)
 const focusTarget = shallowRef(null)
 
 const systemInfo = reactive({
@@ -129,6 +132,7 @@ async function handleSelectTrain(trainNo) {
     selectedStation.value = null
     activeTransferPlan.value = null
     activeIsochrone.value = null
+    activeTopology.value = null
     activeSearchMode.value = 'train'
     sidebarCollapsed.value = false
   } catch (err) {
@@ -144,6 +148,7 @@ async function handleSelectStation(stationId) {
     selectedTrain.value = null
     activeTransferPlan.value = null
     activeIsochrone.value = null
+    activeTopology.value = null
     activeSearchMode.value = 'station'
     sidebarCollapsed.value = false
   } catch (err) {
@@ -155,6 +160,7 @@ function handleSelectTransferPlan(payload) {
   selectedTrain.value = null
   selectedStation.value = null
   activeIsochrone.value = null
+  activeTopology.value = null
   activeTransferPlan.value = payload ? markRaw(payload) : null
 }
 
@@ -162,7 +168,16 @@ function handleUpdateIsochrone(payload) {
   selectedTrain.value = null
   selectedStation.value = null
   activeTransferPlan.value = null
+  activeTopology.value = null
   activeIsochrone.value = payload ? markRaw(payload) : null
+}
+
+function handleUpdateTopology(payload) {
+  selectedTrain.value = null
+  selectedStation.value = null
+  activeTransferPlan.value = null
+  activeIsochrone.value = null
+  activeTopology.value = payload ? markRaw(payload) : null
 }
 
 function handleFocusPoint(pt) {
@@ -175,6 +190,7 @@ function clearHighlight() {
   selectedStation.value = null
   activeTransferPlan.value = null
   activeIsochrone.value = null
+  activeTopology.value = null
 }
 
 onMounted(() => {

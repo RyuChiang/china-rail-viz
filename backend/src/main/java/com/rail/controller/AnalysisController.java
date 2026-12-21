@@ -2,6 +2,7 @@ package com.rail.controller;
 
 import com.rail.service.IsochroneService;
 import com.rail.service.RailGraphIndex;
+import com.rail.service.TopologyService;
 import com.rail.service.TransferPlanService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,14 +22,17 @@ public class AnalysisController {
     private final RailGraphIndex graphIndex;
     private final TransferPlanService transferPlanService;
     private final IsochroneService isochroneService;
+    private final TopologyService topologyService;
 
     public AnalysisController(
             RailGraphIndex graphIndex,
             TransferPlanService transferPlanService,
-            IsochroneService isochroneService) {
+            IsochroneService isochroneService,
+            TopologyService topologyService) {
         this.graphIndex = graphIndex;
         this.transferPlanService = transferPlanService;
         this.isochroneService = isochroneService;
+        this.topologyService = topologyService;
     }
 
     @GetMapping("/stations/suggest")
@@ -60,5 +64,20 @@ public class AnalysisController {
             @RequestParam(required = false, defaultValue = "25") int transferPenaltyMin) {
         return isochroneService.analyzeIsochrone(
                 originStationId, compareStationId, maxHours, hsrOnly, transferPenaltyMin);
+    }
+
+    @GetMapping("/topology/hubs")
+    public Map<String, Object> evaluateHubs(
+            @RequestParam(required = false, defaultValue = "") String regionType,
+            @RequestParam(required = false, defaultValue = "30") int topN) {
+        return topologyService.evaluateHubs(regionType, topN);
+    }
+
+    @GetMapping("/topology/disrupt")
+    public Map<String, Object> simulateDisruption(
+            @RequestParam long blockedStationId,
+            @RequestParam(required = false) Long fromStationId,
+            @RequestParam(required = false) Long toStationId) {
+        return topologyService.simulateDisruption(blockedStationId, fromStationId, toStationId);
     }
 }

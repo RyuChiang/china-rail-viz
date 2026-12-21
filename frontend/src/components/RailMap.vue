@@ -8,8 +8,8 @@
       <code>rail.map.tianditu-key</code> 后刷新页面。
     </div>
 
-    <!-- 选中车次/站点/换乘/等时圈时的顶部快捷清除条 -->
-    <div v-if="selectedTrain || selectedStation || activeTransferPlan || activeIsochrone" class="highlight-banner">
+    <!-- 选中车次/站点/换乘/等时圈/拓扑时的顶部快捷清除条 -->
+    <div v-if="selectedTrain || selectedStation || activeTransferPlan || activeIsochrone || activeTopology" class="highlight-banner">
       <span v-if="selectedTrain">
         正在高亮车次：<strong>{{ selectedTrain.trainNo }}</strong>
         （{{ selectedTrain.originStationName }} → {{ selectedTrain.destStationName }}，共
@@ -33,6 +33,15 @@
         <template v-else>
           等时圈：<strong>{{ activeIsochrone.originStation?.name }}</strong>
           {{ activeIsochrone.maxHours }}h 内可达 {{ activeIsochrone.totalStations }} 站 / {{ activeIsochrone.totalCities }} 城
+        </template>
+      </span>
+      <span v-else-if="activeTopology">
+        <template v-if="activeTopology.mode === 'hubs'">
+          路网枢纽拓扑评估：已标出 Top {{ activeTopology.hubs?.length || 0 }} 核心枢纽气泡
+        </template>
+        <template v-else-if="activeTopology.mode === 'disrupt'">
+          中断仿真：封锁 <strong>{{ activeTopology.disruption?.blockedStation?.name }}</strong> ·
+          波及 {{ activeTopology.disruption?.affectedTrainCount || 0 }} 趟车次
         </template>
       </span>
       <button class="banner-clear-btn" @click="$emit('clear-highlight')">清除高亮</button>
@@ -158,6 +167,7 @@ const props = defineProps({
   selectedStation: { type: Object, default: null },
   activeTransferPlan: { type: Object, default: null },
   activeIsochrone: { type: Object, default: null },
+  activeTopology: { type: Object, default: null },
   focusTarget: { type: Object, default: null },
   sidebarCollapsed: { type: Boolean, default: false }
 })
@@ -289,7 +299,11 @@ function syncCanvasState() {
     stations: props.network?.stations || [],
     transferEdges: props.network?.transferEdges || [],
     hasHighlight: Boolean(
-      props.selectedTrain || props.selectedStation || props.activeTransferPlan || props.activeIsochrone
+      props.selectedTrain ||
+        props.selectedStation ||
+        props.activeTransferPlan ||
+        props.activeIsochrone ||
+        props.activeTopology
     ),
     globalLayers: {
       hub: globalLayers.hub,
@@ -525,6 +539,113 @@ function renderHighlight() {
     return
   }
 
+  // 3. 枢纽拓扑气泡 & 中断仿真绕行对比
+  if (props.activeTopology) {
+    if (props.activeTopology.mode === 'hubs' && props.activeTopology.hubs?.length) {
+      const hubs = props.activeTopology.hubs
+      const pts = []
+      for (const h of hubs) {
+        const radius = Math.max(7, Math.min(18, 6 + (h.score / 100) * 12))
+        const color = h.rank <= 5 ? '#ef4444' : h.rank <= 12 ? '#f97316' : '#facc15'
+        L.circleMarker([h.lat, h.lon], {
+          radius,
+          color: '#0f172a',
+          weight: 1.8,
+          fillColor: color,
+          fillOpacity: 0.78
+        })
+          .bindTooltip(
+            `#${h.rank} ${h.name}（综合 ${h.score}分 · 车次 ${h.trainCount} · 直达 ${h.degree}站 · 介数 ${h.betweenness}）`,
+            { direction: 'top', permanent: h.rank <= 5 }
+          )
+          .on('click', () => emit('station-click', h.stationId))
+          .addTo(highlightLayerGroup)
+        pts.push([h.lat, h.lon])
+      }
+      if (pts.length >= 2) {
+        map.fitBounds(L.latLngBounds(pts), {
+          paddingTopLeft: [390, 65],
+          paddingBottomRight: [270, 60],
+          maxZoom: 7
+        })
+      }
+      return
+    }
+
+    if (props.activeTopology.mode === 'disrupt' && props.activeTopology.disruption?.blockedStation) {
+      const sim = props.activeTopology.disruption
+      const blk = sim.blockedStation
+      const pts = [[blk.lat, blk.lon]]
+
+      if (sim.normalPath?.routeCoords?.length >= 2) {
+        const normalPts = sim.normalPath.routeCoords.map(([lon, lat]) => [lat, lon])
+        pts.push(...normalPts)
+        L.polyline(normalPts, {
+          color: '#22c55e',
+          weight: 3.5,
+          dashArray: '7 6',
+          opacity: 0.85
+        })
+          .bindTooltip(`原最优路径（${formatMinutes(sim.normalPath.totalDurationMin)}）`)
+          .addTo(highlightLayerGroup)
+      }
+
+      if (sim.detourPath?.routeCoords?.length >= 2) {
+        const detourPts = sim.detourPath.routeCoords.map(([lon, lat]) => [lat, lon])
+        pts.push(...detourPts)
+        L.polyline(detourPts, { color: '#0f172a', weight: 6.5, opacity: 0.45 }).addTo(highlightLayerGroup)
+        L.polyline(detourPts, {
+          color: '#f59e0b',
+          weight: 4,
+          opacity: 1
+        })
+          .bindTooltip(`绕行替代路径（${formatMinutes(sim.detourPath.totalDurationMin)}）`)
+          .addTo(highlightLayerGroup)
+      }
+
+      if (sim.fromStation) {
+        L.circleMarker([sim.fromStation.lat, sim.fromStation.lon], {
+          radius: 7.5, color: '#ffffff', weight: 2, fillColor: '#10b981', fillOpacity: 1
+        })
+          .bindTooltip(`起点：${sim.fromStation.name}`, { direction: 'top', permanent: true })
+          .addTo(highlightLayerGroup)
+      }
+      if (sim.toStation) {
+        L.circleMarker([sim.toStation.lat, sim.toStation.lon], {
+          radius: 7.5, color: '#ffffff', weight: 2, fillColor: '#38bdf8', fillOpacity: 1
+        })
+          .bindTooltip(`终点：${sim.toStation.name}`, { direction: 'top', permanent: true })
+          .addTo(highlightLayerGroup)
+      }
+
+      // 封锁枢纽醒目红叉/光晕
+      L.circleMarker([blk.lat, blk.lon], {
+        radius: 16, color: '#ef4444', weight: 2.5, fillColor: '#ef4444', fillOpacity: 0.25
+      }).addTo(highlightLayerGroup)
+      L.marker([blk.lat, blk.lon], {
+        icon: L.divIcon({
+          className: 'blocked-hub-icon',
+          html: '<span>✕</span>',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12]
+        })
+      })
+        .bindTooltip(`已封锁：${blk.name}（波及 ${sim.affectedTrainCount} 趟车）`, { direction: 'top', permanent: true })
+        .addTo(highlightLayerGroup)
+
+      if (pts.length >= 2) {
+        map.fitBounds(L.latLngBounds(pts), {
+          paddingTopLeft: [390, 65],
+          paddingBottomRight: [270, 60],
+          maxZoom: 8
+        })
+      } else {
+        map.flyTo([blk.lat, blk.lon], Math.max(map.getZoom(), 7), { duration: 0.7 })
+      }
+      return
+    }
+  }
+
   if (props.selectedTrain && props.selectedTrain.stops?.length) {
     const stops = props.selectedTrain.stops
     const stopLatlngs = stops.map((s) => [s.lat, s.lon])
@@ -756,7 +877,13 @@ watch(
 )
 
 watch(
-  () => [props.selectedTrain, props.selectedStation, props.activeTransferPlan, props.activeIsochrone],
+  () => [
+    props.selectedTrain,
+    props.selectedStation,
+    props.activeTransferPlan,
+    props.activeIsochrone,
+    props.activeTopology
+  ],
   () => {
     syncCanvasState()
     renderHighlight()
@@ -814,6 +941,26 @@ onBeforeUnmount(() => {
   font-weight: 700;
   white-space: nowrap;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.map-canvas :deep(.blocked-hub-icon) {
+  background: transparent;
+  border: none;
+}
+
+.map-canvas :deep(.blocked-hub-icon span) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
 .key-warning {
