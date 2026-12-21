@@ -243,19 +243,42 @@ public class RailQueryService {
         if (stops.size() < 2) {
             return List.of();
         }
+        List<Long> stationIds = new ArrayList<>(stops.size());
+        Map<Long, double[]> stationCoords = new HashMap<>(stops.size() * 2);
+        for (Map<String, Object> stop : stops) {
+            long id = ((Number) stop.get("stationId")).longValue();
+            double lon = ((Number) stop.get("lon")).doubleValue();
+            double lat = ((Number) stop.get("lat")).doubleValue();
+            stationIds.add(id);
+            stationCoords.put(id, new double[]{lon, lat});
+        }
+        return buildRouteCoordsByStationIds(stationIds, stationCoords, trainType);
+    }
+
+    /**
+     * 根据有序经停站 ID 列表拼接真实贴轨折线坐标（优先 rail_stop_pair_route 缓存，其次 seed edge，最后直线兜底）
+     */
+    public List<double[]> buildRouteCoordsByStationIds(
+            List<Long> stationIds,
+            Map<Long, double[]> stationCoords,
+            String trainType) {
+        if (stationIds == null || stationIds.size() < 2) {
+            return List.of();
+        }
         String preferKind = ("G".equalsIgnoreCase(trainType)
                 || "D".equalsIgnoreCase(trainType)
                 || "C".equalsIgnoreCase(trainType)
+                || "S".equalsIgnoreCase(trainType)
                 || "X".equalsIgnoreCase(trainType)
                 || "THSR".equalsIgnoreCase(trainType)) ? "HSR" : "RAIL";
         String altKind = "HSR".equals(preferKind) ? "RAIL" : "HSR";
 
         // 1. 优先查询预计算的 OSM 真实站间轨道表（毫秒级）
-        Map<String, List<double[]>> cachedPairs = loadCachedPairRoutes(stops);
+        Map<String, List<double[]>> cachedPairs = loadCachedPairRoutesByIds(stationIds);
         boolean needEdgeFallback = false;
-        for (int i = 0; i < stops.size() - 1; i++) {
-            long src = ((Number) stops.get(i).get("stationId")).longValue();
-            long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
+        for (int i = 0; i < stationIds.size() - 1; i++) {
+            long src = stationIds.get(i);
+            long dst = stationIds.get(i + 1);
             long a = Math.min(src, dst);
             long b = Math.max(src, dst);
             if (!cachedPairs.containsKey(a + "_" + b + "_" + preferKind)
@@ -268,9 +291,9 @@ public class RailQueryService {
         Map<Long, List<EdgeSeg>> adj = needEdgeFallback ? loadSeedEdgeGraph() : Map.of();
 
         List<double[]> route = new ArrayList<>();
-        for (int i = 0; i < stops.size() - 1; i++) {
-            long src = ((Number) stops.get(i).get("stationId")).longValue();
-            long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
+        for (int i = 0; i < stationIds.size() - 1; i++) {
+            long src = stationIds.get(i);
+            long dst = stationIds.get(i + 1);
             long a = Math.min(src, dst);
             long b = Math.max(src, dst);
 
@@ -287,11 +310,11 @@ public class RailQueryService {
             } else {
                 segCoords = adj.isEmpty() ? List.of() : shortestEdgeCoords(adj, src, dst);
                 if (segCoords.isEmpty()) {
-                    double lon1 = ((Number) stops.get(i).get("lon")).doubleValue();
-                    double lat1 = ((Number) stops.get(i).get("lat")).doubleValue();
-                    double lon2 = ((Number) stops.get(i + 1).get("lon")).doubleValue();
-                    double lat2 = ((Number) stops.get(i + 1).get("lat")).doubleValue();
-                    segCoords = List.of(new double[]{lon1, lat1}, new double[]{lon2, lat2});
+                    double[] p1 = stationCoords.get(src);
+                    double[] p2 = stationCoords.get(dst);
+                    if (p1 != null && p2 != null) {
+                        segCoords = List.of(new double[]{p1[0], p1[1]}, new double[]{p2[0], p2[1]});
+                    }
                 }
             }
             for (int k = 0; k < segCoords.size(); k++) {
@@ -304,14 +327,14 @@ public class RailQueryService {
         return route;
     }
 
-    private Map<String, List<double[]>> loadCachedPairRoutes(List<Map<String, Object>> stops) {
+    private Map<String, List<double[]>> loadCachedPairRoutesByIds(List<Long> stationIds) {
         Map<String, List<double[]>> map = new HashMap<>();
         try {
             StringBuilder where = new StringBuilder();
             List<Object> params = new ArrayList<>();
-            for (int i = 0; i < stops.size() - 1; i++) {
-                long src = ((Number) stops.get(i).get("stationId")).longValue();
-                long dst = ((Number) stops.get(i + 1).get("stationId")).longValue();
+            for (int i = 0; i < stationIds.size() - 1; i++) {
+                long src = stationIds.get(i);
+                long dst = stationIds.get(i + 1);
                 if (i > 0) {
                     where.append(" OR ");
                 }

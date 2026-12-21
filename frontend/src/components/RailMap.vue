@@ -8,8 +8,8 @@
       <code>rail.map.tianditu-key</code> 后刷新页面。
     </div>
 
-    <!-- 选中车次/站点时的顶部快捷清除条 -->
-    <div v-if="selectedTrain || selectedStation" class="highlight-banner">
+    <!-- 选中车次/站点/换乘/等时圈时的顶部快捷清除条 -->
+    <div v-if="selectedTrain || selectedStation || activeTransferPlan || activeIsochrone" class="highlight-banner">
       <span v-if="selectedTrain">
         正在高亮车次：<strong>{{ selectedTrain.trainNo }}</strong>
         （{{ selectedTrain.originStationName }} → {{ selectedTrain.destStationName }}，共
@@ -17,6 +17,23 @@
       </span>
       <span v-else-if="selectedStation">
         正在查看车站：<strong>{{ selectedStation.name }}（{{ getStationDisplaySystem(selectedStation) }}）</strong>
+      </span>
+      <span v-else-if="activeTransferPlan">
+        换乘方案 {{ activeTransferPlan.plan?.rank }}：
+        <strong>{{ activeTransferPlan.fromStation?.name }} → {{ activeTransferPlan.toStation?.name }}</strong>
+        （{{ activeTransferPlan.plan?.transfers === 0 ? '直达' : `换乘 ${activeTransferPlan.plan?.transfers} 次` }}，
+        总历时 {{ formatMinutes(activeTransferPlan.plan?.totalDurationMin) }}）
+      </span>
+      <span v-else-if="activeIsochrone">
+        <template v-if="activeIsochrone.compareMode">
+          双城等时圈对比：<strong>{{ activeIsochrone.originStation?.name }}</strong>（蓝）vs
+          <strong>{{ activeIsochrone.compareStation?.name }}</strong>（橙）· {{ activeIsochrone.maxHours }}h 内共
+          {{ activeIsochrone.totalStations }} 站
+        </template>
+        <template v-else>
+          等时圈：<strong>{{ activeIsochrone.originStation?.name }}</strong>
+          {{ activeIsochrone.maxHours }}h 内可达 {{ activeIsochrone.totalStations }} 站 / {{ activeIsochrone.totalCities }} 城
+        </template>
       </span>
       <button class="banner-clear-btn" @click="$emit('clear-highlight')">清除高亮</button>
     </div>
@@ -117,6 +134,7 @@ import {
   prepareGeoSegments,
   prepareSeedLines
 } from '../utils/canvasRailLayer'
+import { buildIsochronePolygon, getNorthAnchor } from '../utils/isochroneHull'
 
 const props = defineProps({
   tiandituKey: { type: String, default: '' },
@@ -138,6 +156,9 @@ const props = defineProps({
   osmDetail: { type: Object, default: null },
   selectedTrain: { type: Object, default: null },
   selectedStation: { type: Object, default: null },
+  activeTransferPlan: { type: Object, default: null },
+  activeIsochrone: { type: Object, default: null },
+  focusTarget: { type: Object, default: null },
   sidebarCollapsed: { type: Boolean, default: false }
 })
 
@@ -160,14 +181,14 @@ let compiledTrunk = []
 let compiledDetail = []
 let compiledSeedLines = []
 
-const currentBase = ref('vec')
+const currentBase = ref('ter')
 const zoomLevel = ref(4)
 const cursorPos = reactive({ lon: '106.0000', lat: '34.5000' })
 
 const baseModes = [
+  { id: 'ter', label: '地形(无路网)', main: 'ter_w', anno: 'cta_w' },
   { id: 'vec', label: '矢量', main: 'vec_w', anno: 'cva_w' },
-  { id: 'img', label: '影像', main: 'img_w', anno: 'cia_w' },
-  { id: 'ter', label: '地形', main: 'ter_w', anno: 'cta_w' }
+  { id: 'img', label: '影像', main: 'img_w', anno: 'cia_w' }
 ]
 
 const regionPresets = [
@@ -267,7 +288,9 @@ function syncCanvasState() {
     seedLines: compiledSeedLines,
     stations: props.network?.stations || [],
     transferEdges: props.network?.transferEdges || [],
-    hasHighlight: Boolean(props.selectedTrain || props.selectedStation),
+    hasHighlight: Boolean(
+      props.selectedTrain || props.selectedStation || props.activeTransferPlan || props.activeIsochrone
+    ),
     globalLayers: {
       hub: globalLayers.hub,
       osmOverlay: globalLayers.osmOverlay,
@@ -277,9 +300,230 @@ function syncCanvasState() {
   })
 }
 
+function formatMinutes(min) {
+  const m = Number(min || 0)
+  const h = Math.floor(m / 60)
+  const rem = m % 60
+  return h > 0 ? `${h}h${rem}m` : `${rem}m`
+}
+
 function renderHighlight() {
   if (!map || !highlightLayerGroup) return
   highlightLayerGroup.clearLayers()
+
+  // 1. 联合换乘方案分段贴轨高亮
+  if (props.activeTransferPlan?.plan?.segments?.length) {
+    const legColors = ['#38bdf8', '#f59e0b', '#10b981', '#a855f7']
+    const allPts = []
+    const segs = props.activeTransferPlan.plan.segments
+
+    for (const seg of segs) {
+      if (seg.kind === 'RIDE') {
+        const color = legColors[(seg.legIndex || 0) % legColors.length]
+        const latlngs =
+          seg.routeCoords && seg.routeCoords.length >= 2
+            ? seg.routeCoords.map(([lon, lat]) => [lat, lon])
+            : [
+                [seg.fromLat, seg.fromLon],
+                [seg.toLat, seg.toLon]
+              ]
+        allPts.push(...latlngs)
+
+        L.polyline(latlngs, { color: '#0f172a', weight: 7, opacity: 0.45 }).addTo(highlightLayerGroup)
+        L.polyline(latlngs, { color, weight: 4, opacity: 1 })
+          .bindTooltip(`${seg.trainNo}：${seg.fromStationName} → ${seg.toStationName}（${seg.departTime}-${seg.arriveTime}）`)
+          .addTo(highlightLayerGroup)
+      } else if (seg.kind === 'TRANSFER' && seg.fromStationId !== seg.toStationId) {
+        const pts = [
+          [seg.fromLat, seg.fromLon],
+          [seg.toLat, seg.toLon]
+        ]
+        allPts.push(...pts)
+        L.polyline(pts, { color: '#22c55e', weight: 3, dashArray: '6 6', opacity: 0.95 })
+          .bindTooltip(`${seg.note}（候车约 ${formatMinutes(seg.waitMin)}）`)
+          .addTo(highlightLayerGroup)
+      }
+    }
+
+    const fromSt = props.activeTransferPlan.fromStation
+    const toSt = props.activeTransferPlan.toStation
+    for (const seg of segs) {
+      if (seg.kind !== 'RIDE') continue
+      const isStart = seg.fromStationId === fromSt?.id
+      const isEnd = seg.toStationId === toSt?.id
+      if (!isStart) {
+        L.circleMarker([seg.fromLat, seg.fromLon], {
+          radius: 6.5, color: '#0f172a', weight: 2, fillColor: '#22c55e', fillOpacity: 1
+        })
+          .bindTooltip(`换乘站：${seg.fromStationName}（乘 ${seg.trainNo}）`, { direction: 'top', permanent: true })
+          .addTo(highlightLayerGroup)
+      }
+      if (!isEnd) {
+        L.circleMarker([seg.toLat, seg.toLon], {
+          radius: 5.5, color: '#0f172a', weight: 2, fillColor: '#fde047', fillOpacity: 1
+        })
+          .bindTooltip(`到达：${seg.toStationName}`, { direction: 'top' })
+          .addTo(highlightLayerGroup)
+      }
+    }
+    if (fromSt) {
+      L.circleMarker([fromSt.lat, fromSt.lon], {
+        radius: 8, color: '#ffffff', weight: 2.5, fillColor: '#10b981', fillOpacity: 1
+      })
+        .bindTooltip(`起点：${fromSt.name}`, { direction: 'top', permanent: true })
+        .addTo(highlightLayerGroup)
+    }
+    if (toSt) {
+      L.circleMarker([toSt.lat, toSt.lon], {
+        radius: 8, color: '#ffffff', weight: 2.5, fillColor: '#ef4444', fillOpacity: 1
+      })
+        .bindTooltip(`终点：${toSt.name}`, { direction: 'top', permanent: true })
+        .addTo(highlightLayerGroup)
+    }
+
+    if (allPts.length >= 2) {
+      map.fitBounds(L.latLngBounds(allPts), {
+        paddingTopLeft: [390, 65],
+        paddingBottomRight: [270, 60],
+        maxZoom: 9
+      })
+    }
+    return
+  }
+
+  // 2. 等时圈可达性 / 双城对比分级渲染（含平滑范围面 + 站点）
+  if (props.activeIsochrone?.originStation) {
+    const tierColors = ['#10b981', '#38bdf8', '#f59e0b', '#f97316', '#a855f7']
+    const tierThresholds = [
+      { maxMin: 60, label: '1h 圈', color: '#10b981', pad: 0.14 },
+      { maxMin: 120, label: '2h 圈', color: '#38bdf8', pad: 0.18 },
+      { maxMin: 240, label: '4h 圈', color: '#f59e0b', pad: 0.24 },
+      { maxMin: 360, label: '6h 圈', color: '#f97316', pad: 0.28 },
+      { maxMin: 720, label: `${props.activeIsochrone.maxHours}h 圈`, color: '#a855f7', pad: 0.32 }
+    ]
+    const iso = props.activeIsochrone
+    const list = iso.reachable || []
+    const boundsPts = [[iso.originStation.lat, iso.originStation.lon]]
+    if (iso.compareMode && iso.compareStation) {
+      boundsPts.push([iso.compareStation.lat, iso.compareStation.lon])
+    }
+
+    // 2A. 绘制等时圈平滑范围多边形（由外向内叠加）
+    if (iso.compareMode && iso.compareStation) {
+      const ptsA = list.filter((s) => s.durationA != null)
+      const ptsB = list.filter((s) => s.durationB != null)
+      const polyA = buildIsochronePolygon(iso.originStation, ptsA, 0.25)
+      const polyB = buildIsochronePolygon(iso.compareStation, ptsB, 0.25)
+      if (polyA.length >= 3) {
+        L.polygon(polyA, {
+          color: '#38bdf8',
+          weight: 2,
+          dashArray: '6 4',
+          fillColor: '#38bdf8',
+          fillOpacity: 0.14,
+          interactive: false
+        }).addTo(highlightLayerGroup)
+      }
+      if (polyB.length >= 3) {
+        L.polygon(polyB, {
+          color: '#f97316',
+          weight: 2,
+          dashArray: '6 4',
+          fillColor: '#f97316',
+          fillOpacity: 0.14,
+          interactive: false
+        }).addTo(highlightLayerGroup)
+      }
+    } else {
+      const maxMinLimit = (iso.maxHours || 6) * 60
+      const activeRings = tierThresholds.filter(
+        (t, idx) => t.maxMin <= maxMinLimit || (idx === tierThresholds.length - 1 && maxMinLimit > 360)
+      )
+      for (let i = activeRings.length - 1; i >= 0; i--) {
+        const ringCfg = activeRings[i]
+        const subset = list.filter((s) => s.durationMin <= ringCfg.maxMin)
+        if (!subset.length) continue
+        const poly = buildIsochronePolygon(iso.originStation, subset, ringCfg.pad)
+        if (poly.length < 3) continue
+        L.polygon(poly, {
+          color: ringCfg.color,
+          weight: 1.8,
+          dashArray: i === activeRings.length - 1 ? '6 4' : undefined,
+          fillColor: ringCfg.color,
+          fillOpacity: 0.11,
+          interactive: false
+        }).addTo(highlightLayerGroup)
+
+        const anchor = getNorthAnchor(poly)
+        if (anchor) {
+          L.marker(anchor, {
+            interactive: false,
+            icon: L.divIcon({
+              className: 'iso-ring-label',
+              html: `<span style="border-color:${ringCfg.color};color:${ringCfg.color}">${ringCfg.label}</span>`,
+              iconSize: [52, 20],
+              iconAnchor: [26, 10]
+            })
+          }).addTo(highlightLayerGroup)
+        }
+      }
+    }
+
+    // 2B. 绘制可达站点圆点
+    for (const st of list) {
+      let color = tierColors[st.tier] || '#94a3b8'
+      let tip = `${st.name}（${st.city}）· 最快 ${formatMinutes(st.durationMin)} · ${
+        st.transfers === 0 ? '直达' : `换乘${st.transfers}次`
+      }`
+      if (iso.compareMode) {
+        if (st.winner === 'A_ONLY' || st.winner === 'A_FASTER') color = '#38bdf8'
+        else if (st.winner === 'B_ONLY' || st.winner === 'B_FASTER') color = '#f97316'
+        else color = '#a855f7'
+        const aTxt = st.durationA == null ? '不可达' : formatMinutes(st.durationA)
+        const bTxt = st.durationB == null ? '不可达' : formatMinutes(st.durationB)
+        tip = `${st.name}（${st.city}）· ${iso.originStation.name} ${aTxt} / ${iso.compareStation.name} ${bTxt}`
+      }
+
+      L.circleMarker([st.lat, st.lon], {
+        radius: st.durationMin <= 120 ? 5.5 : 4.2,
+        color: '#0f172a',
+        weight: 1.2,
+        fillColor: color,
+        fillOpacity: 0.9
+      })
+        .bindTooltip(tip, { direction: 'top' })
+        .on('click', () => emit('station-click', st.stationId))
+        .addTo(highlightLayerGroup)
+
+      if (boundsPts.length < 400) {
+        boundsPts.push([st.lat, st.lon])
+      }
+    }
+
+    // 起点标识
+    L.circleMarker([iso.originStation.lat, iso.originStation.lon], {
+      radius: 9, color: '#ffffff', weight: 2.5, fillColor: iso.compareMode ? '#38bdf8' : '#ef4444', fillOpacity: 1
+    })
+      .bindTooltip(`出发站：${iso.originStation.name}`, { direction: 'top', permanent: true })
+      .addTo(highlightLayerGroup)
+
+    if (iso.compareMode && iso.compareStation) {
+      L.circleMarker([iso.compareStation.lat, iso.compareStation.lon], {
+        radius: 9, color: '#ffffff', weight: 2.5, fillColor: '#f97316', fillOpacity: 1
+      })
+        .bindTooltip(`对比站：${iso.compareStation.name}`, { direction: 'top', permanent: true })
+        .addTo(highlightLayerGroup)
+    }
+
+    if (boundsPts.length >= 2) {
+      map.fitBounds(L.latLngBounds(boundsPts), {
+        paddingTopLeft: [390, 65],
+        paddingBottomRight: [270, 60],
+        maxZoom: 8
+      })
+    }
+    return
+  }
 
   if (props.selectedTrain && props.selectedTrain.stops?.length) {
     const stops = props.selectedTrain.stops
@@ -512,10 +756,19 @@ watch(
 )
 
 watch(
-  () => [props.selectedTrain, props.selectedStation],
+  () => [props.selectedTrain, props.selectedStation, props.activeTransferPlan, props.activeIsochrone],
   () => {
     syncCanvasState()
     renderHighlight()
+  }
+)
+
+watch(
+  () => props.focusTarget,
+  (t) => {
+    if (map && t && t.lat != null && t.lon != null) {
+      map.flyTo([t.lat, t.lon], Math.max(map.getZoom(), 9), { duration: 0.6 })
+    }
   }
 )
 
@@ -542,7 +795,25 @@ onBeforeUnmount(() => {
 }
 
 .map-canvas :deep(.leaflet-tile-pane) {
-  filter: grayscale(100%) contrast(0.94) brightness(1.03);
+  filter: grayscale(100%) contrast(0.95) brightness(1.06);
+}
+
+.map-canvas :deep(.iso-ring-label) {
+  background: transparent;
+  border: none;
+  pointer-events: none;
+}
+
+.map-canvas :deep(.iso-ring-label span) {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid;
+  background: rgba(15, 23, 42, 0.86);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 .key-warning {

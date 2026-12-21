@@ -58,3 +58,15 @@ export function fetchOsmOverlay(level = 'trunk', bbox = null, includeUrban = fal
 export function fetchOsmMeta() {
   return requestJson('/api/map/osm-meta')
 }
+
+export function suggestAnalysisStations(keyword = '', limit = 12) {
+  return requestJson(`/api/analysis/stations/suggest${buildQuery({ keyword, limit })}`)
+}
+
+export function fetchTransferPlan(params) {
+  return requestJson(`/api/analysis/transfer${buildQuery(params)}`)
+}
+
+export function fetchIsochroneAnalysis(params) {
+  return requestJson(`/api/analysis/isochrone${buildQuery(params)}`)
+}

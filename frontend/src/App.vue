@@ -11,6 +11,9 @@
       :osm-detail="osmDetail"
       :selected-train="selectedTrain"
       :selected-station="selectedStation"
+      :active-transfer-plan="activeTransferPlan"
+      :active-isochrone="activeIsochrone"
+      :focus-target="focusTarget"
       :sidebar-collapsed="sidebarCollapsed"
       @station-click="handleSelectStation"
       @clear-highlight="clearHighlight"
@@ -28,6 +31,9 @@
       @refresh-status="loadAll"
       @select-train="handleSelectTrain"
       @select-station="handleSelectStation"
+      @select-transfer-plan="handleSelectTransferPlan"
+      @update-isochrone="handleUpdateIsochrone"
+      @focus-point="handleFocusPoint"
       @clear-highlight="clearHighlight"
     />
   </div>
@@ -51,6 +57,9 @@ const backendOnline = ref(false)
 const activeSearchMode = ref('train')
 const selectedTrain = shallowRef(null)
 const selectedStation = shallowRef(null)
+const activeTransferPlan = shallowRef(null)
+const activeIsochrone = shallowRef(null)
+const focusTarget = shallowRef(null)
 
 const systemInfo = reactive({
   appName: '全国多制式轨道交通融合路网分析与可视化系统',
@@ -118,6 +127,8 @@ async function handleSelectTrain(trainNo) {
     const detail = await fetchTrainDetail(trainNo)
     selectedTrain.value = detail ? markRaw(detail) : null
     selectedStation.value = null
+    activeTransferPlan.value = null
+    activeIsochrone.value = null
     activeSearchMode.value = 'train'
     sidebarCollapsed.value = false
   } catch (err) {
@@ -131,6 +142,8 @@ async function handleSelectStation(stationId) {
     const detail = await fetchStationDetail(stationId)
     selectedStation.value = detail ? markRaw(detail) : null
     selectedTrain.value = null
+    activeTransferPlan.value = null
+    activeIsochrone.value = null
     activeSearchMode.value = 'station'
     sidebarCollapsed.value = false
   } catch (err) {
@@ -138,9 +151,30 @@ async function handleSelectStation(stationId) {
   }
 }
 
+function handleSelectTransferPlan(payload) {
+  selectedTrain.value = null
+  selectedStation.value = null
+  activeIsochrone.value = null
+  activeTransferPlan.value = payload ? markRaw(payload) : null
+}
+
+function handleUpdateIsochrone(payload) {
+  selectedTrain.value = null
+  selectedStation.value = null
+  activeTransferPlan.value = null
+  activeIsochrone.value = payload ? markRaw(payload) : null
+}
+
+function handleFocusPoint(pt) {
+  if (!pt || pt.lat == null || pt.lon == null) return
+  focusTarget.value = { lat: pt.lat, lon: pt.lon, ts: Date.now() }
+}
+
 function clearHighlight() {
   selectedTrain.value = null
   selectedStation.value = null
+  activeTransferPlan.value = null
+  activeIsochrone.value = null
 }
 
 onMounted(() => {

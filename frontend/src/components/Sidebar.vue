@@ -275,23 +275,20 @@
           </template>
         </div>
 
-        <!-- 2. 联合换乘规划（第 4 步接入） -->
-        <div v-else-if="activeTab === 'transfer'" class="panel-card">
-          <h3>多制式“一张网”联合换乘规划</h3>
-          <p class="desc">
-            基于“国铁 + 城际 + 地铁 + 轻轨”融合拓扑图执行 Dijkstra / A* 多目标寻路（最短耗时 / 最少换乘），支持内地与港澳台跨境接驳。
-          </p>
-          <div class="placeholder-box">第 4 步接入 Java 图算法引擎</div>
-        </div>
+        <!-- 2. 联合换乘规划 -->
+        <TransferPanel
+          v-else-if="activeTab === 'transfer'"
+          @select-plan="$emit('select-transfer-plan', $event)"
+          @clear-highlight="$emit('clear-highlight')"
+        />
 
-        <!-- 3. 等时圈（第 4 步接入） -->
-        <div v-else-if="activeTab === 'isochrone'" class="panel-card">
-          <h3>高铁 / 轨交“等时圈”可达性分析</h3>
-          <p class="desc">
-            以任意枢纽站为起点执行单源最短路径扩散，按 1h / 2h / 4h / 6h 分级渲染全国可达城市圈，并支持双城辐射范围对比。
-          </p>
-          <div class="placeholder-box">第 4 步接入等时圈扩散计算与渲染</div>
-        </div>
+        <!-- 3. 等时圈可达性分析 -->
+        <IsochronePanel
+          v-else-if="activeTab === 'isochrone'"
+          @update-isochrone="$emit('update-isochrone', $event)"
+          @focus-station="$emit('focus-point', $event)"
+          @clear-highlight="$emit('clear-highlight')"
+        />
 
         <!-- 4. 拓扑与中断仿真（第 4 步接入） -->
         <div v-else-if="activeTab === 'topology'" class="panel-card">
@@ -356,6 +353,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { searchStations, searchTrains } from '../api/railApi'
+import TransferPanel from './TransferPanel.vue'
+import IsochronePanel from './IsochronePanel.vue'
 import {
   getRegionLabel,
   getStationDisplaySystem,
@@ -376,6 +375,9 @@ const emit = defineEmits([
   'refresh-status',
   'select-train',
   'select-station',
+  'select-transfer-plan',
+  'update-isochrone',
+  'focus-point',
   'clear-highlight',
   'update:active-search-mode'
 ])
