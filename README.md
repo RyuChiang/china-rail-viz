@@ -37,7 +37,13 @@
 ### 4. 枢纽中断仿真与绕行对比
 ![枢纽中断仿真](docs/preview-disrupt.jpg)
 
-### 5. ECharts 路网统计看板与全国底网总览
+### 5. 列车运行图（马兰图与快慢车越行分析）
+![列车运行图](docs/preview-marey.jpg)
+
+### 6. 海拔地形与桥隧超级工程纵剖面（西成高铁穿秦岭）
+![海拔地形与桥隧纵剖面](docs/preview-profile.jpg)
+
+### 7. ECharts 路网统计看板与全国底网总览
 <table>
   <tr>
     <td width="35%"><img src="docs/preview-dashboard.png" alt="ECharts 统计看板" /></td>
