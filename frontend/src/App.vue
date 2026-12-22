@@ -55,6 +55,7 @@
       @focus-point="handleFocusPoint"
       @hover-sample="hoverProfileSample = $event"
     />
+    <AiAssistantWidget @ai-action="handleAiAction" />
   </div>
 </template>
 
@@ -63,6 +64,7 @@ import { markRaw, onMounted, reactive, ref, shallowRef } from 'vue'
 import RailMap from './components/RailMap.vue'
 import Sidebar from './components/Sidebar.vue'
 import EngineeringDock from './components/EngineeringDock.vue'
+import AiAssistantWidget from './components/AiAssistantWidget.vue'
 import {
   fetchMapNetwork,
   fetchOsmMeta,
@@ -234,6 +236,23 @@ async function handleUpdateProfile(payload) {
 function handleFocusPoint(pt) {
   if (!pt || pt.lat == null || pt.lon == null) return
   focusTarget.value = { ...pt, lat: pt.lat, lon: pt.lon, ts: Date.now() }
+}
+
+async function handleAiAction(action) {
+  if (!action || !action.type) return
+  if (action.type === 'TRAIN' && action.trainNo) {
+    await handleSelectTrain(action.trainNo)
+  } else if (action.type === 'PROFILE' && action.payload) {
+    await handleUpdateProfile(action.payload)
+  } else if (action.type === 'MAREY' && action.payload) {
+    handleUpdateMarey(action.payload)
+  } else if (action.type === 'TRANSFER' && action.payload) {
+    handleSelectTransferPlan(action.payload)
+  } else if (action.type === 'ISOCHRONE' && action.payload) {
+    handleUpdateIsochrone(action.payload)
+  } else if ((action.type === 'HUBS' || action.type === 'DISRUPT') && action.payload) {
+    handleUpdateTopology(action.payload)
+  }
 }
 
 function clearHighlight() {

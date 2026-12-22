@@ -14,4 +14,4 @@ $backendDir = Join-Path $repoRoot "backend"
 
 Write-Host "使用 JAVA_HOME=$env:JAVA_HOME 启动后端服务..." -ForegroundColor Cyan
 Set-Location $backendDir
-mvn spring-boot:run
+mvn spring-boot:run "-Dspring-boot.run.jvmArguments=-Djava.net.preferIPv4Stack=true"

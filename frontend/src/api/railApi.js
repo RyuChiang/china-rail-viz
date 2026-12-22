@@ -98,3 +98,19 @@ export function fetchMareyGraph(params) {
 export function fetchTrainElevationProfile(trainNo) {
   return requestJson(`/api/engineering/profile/${encodeURIComponent(trainNo)}`)
 }
+
+export function fetchAiStatus() {
+  return requestJson('/api/ai/status')
+}
+
+export async function sendAiChat(message) {
+  const res = await fetch('/api/ai/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message })
+  })
+  if (!res.ok) {
+    throw new Error(`请求失败 (${res.status})`)
+  }
+  return res.json()
+}

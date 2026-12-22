@@ -1,3 +1,12 @@
 rail:
   map:
     tianditu-key: ""
+  ai:
+    # 兼容任意 OpenAI 格式接口（如智谱 BigModel、硅基流动、本地 Ollama 等）
+    # 智谱免费模型示例：base-url: "https://open.bigmodel.cn/api/paas/v4"  model: "glm-4-flash"
+    # 硅基流动示例：   base-url: "https://api.siliconflow.cn/v1"       model: "Qwen/Qwen2.5-7B-Instruct"
+    # 留空 api-key 时自动启用「本地规则解析模式」，无需花钱也能查询和联动地图
+    base-url: "https://open.bigmodel.cn/api/paas/v4"
+    api-key: ""
+    model: "glm-4-flash"
+    timeout-sec: 30

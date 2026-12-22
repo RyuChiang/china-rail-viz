@@ -14,6 +14,8 @@ import java.io.File;
 public class RailApplication {
 
     public static void main(String[] args) {
+        // 避免本机 IPv6 路由不通导致外部 HTTPS 接口（如智谱 AI / DEM 瓦片）超时
+        System.setProperty("java.net.preferIPv4Stack", "true");
         // 确保首次启动时 SQLite 数据目录存在
         new File("data").mkdirs();
         SpringApplication.run(RailApplication.class, args);

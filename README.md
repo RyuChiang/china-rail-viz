@@ -13,13 +13,14 @@
 - **全量真实时刻表与 98.1% 真实贴轨（13,301 趟车 / 13.4 万+ 经停）**
   - 集成中国国铁（含 2026 新规 `G/D/C/S/Z/N/V/Y` 与跨境香港/中老车次）、台铁（TRA）与台湾高铁（THSR）。
   - 基于本地 OSM 轨道图离线加权 A* 预计算相邻站间路径，`98.1%` 车次与换乘路线精确贴合真实铁轨走向。
-- **6 大核心交互工作台**
+- **6 大核心交互工作台 + AI 路网助手（Agent 双模式）**
   1. **车次 / 站点双向检索**：支持按车型、区域、制式筛选，展示准确筛选总数、经停时刻表与 301 条真实近邻跨制式换乘接驳。
   2. **联合换乘规划**：基于内存时刻表引擎毫秒级计算直达、1～2 次换乘与同城换乘方案，地图分段异色贴轨高亮。
   3. **等时圈可达性分析**：单源 Dijkstra 计算 `1h / 2h / 4h / 6h / 8h` 可达范围，支持极坐标平滑范围面绘制与**双城辐射圈对比**。
   4. **路网枢纽拓扑评估 & 中断仿真**：结合车次频次、度中心性与 Brandes 介数中心性输出核心枢纽气泡热力图；支持封锁任意枢纽统计波及车次并对比绕行替代路径。
-  5. **列车运行图（马兰图）& 海拔桥隧纵剖面仪**：底部宽屏工程抽屉支持绘制经典走廊可缩放斜线运行图并自动检测**快车越行慢车**事件；基于全球 Terrarium DEM 瓦片与 15.6 万段真实桥隧数据，双线呈现“山体自然海拔 + 铁轨穿山跨谷轨面坡度”、桥隧比与地图实时铁轨游标联动。
+  5. **列车运行图（马兰图）& 海拔桥隧纵剖面仪**：底部宽屏工程抽屉支持绘制经典走廊可缩放斜线运行图并自动检测**快车越行慢车**事件；基于全球 Terrarium DEM 瓦片与 15.6 万段真实桥隧数据，双线呈现“山体自然海拔 + 铁轨穿山跨谷轨面坡度”、桥隧比与地图/剖面双向联动定位标点。
   6. **数据管理 & ECharts 统计看板**：展示最繁忙车站 Top10、车型结构环形图、各制式轨道与桥隧里程统计，并支持按区域导出站点 CSV。
+  7. **AI 路网助手（LLM Function Calling + 本地规则双模式）**：右下角悬浮对话窗，接入 7 个真实后端分析工具（车次时刻表、海拔桥隧剖面、列车运行图、联合换乘、等时圈、枢纽排行、中断仿真），支持用自然语言直接操控地图与图表；兼容任意 OpenAI 格式免费接口（如智谱 `glm-4-flash`、硅基流动、本地 Ollama），无 Key 时自动降级为本地规则意图解析。
 
 ---
 
@@ -48,6 +49,18 @@
   <tr>
     <td width="35%"><img src="docs/preview-dashboard.png" alt="ECharts 统计看板" /></td>
     <td width="65%"><img src="docs/preview.jpg" alt="全国多制式轨交底网预览" /></td>
+  </tr>
+</table>
+
+### 8. AI 路网助手（LLM Function Calling 联动地图与图表）
+<table>
+  <tr>
+    <td width="50%"><img src="docs/preview-ai-isochrone.jpg" alt="AI 联动等时圈分析" /><br/><em>自然语言生成邓州东站 4h 等时圈（280 站 / 30 城）</em></td>
+    <td width="50%"><img src="docs/preview-ai-profile.jpg" alt="AI 联动海拔桥隧纵剖面" /><br/><em>一句“Z21 海拔剖面”展开青藏铁路纵剖面（最高 5070m）</em></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/preview-ai-transfer.jpg" alt="AI 联动联合换乘规划" /><br/><em>成都东 → 上海虹桥换乘规划与贴轨高亮</em></td>
+    <td width="50%"><img src="docs/preview-ai-disrupt.jpg" alt="AI 联动枢纽中断仿真" /><br/><em>模拟封锁郑州东站（波及 771 趟车 / 665 座关联站）</em></td>
   </tr>
 </table>
 
@@ -80,13 +93,18 @@ rail/
 
 ## 本地配置与启动
 
-### 1. 配置天地图 Key
-复制 `backend/application-local.yml.example` 为 `backend/application-local.yml`，填入天地图浏览器端 `tk`：
+### 1. 配置天地图 Key（及可选的 AI 模型 Key）
+复制 `backend/application-local.yml.example` 为 `backend/application-local.yml`，填入天地图浏览器端 `tk`；如需启用云端 LLM 对话（兼容任意 OpenAI 格式接口，推荐智谱免费模型 `glm-4-flash`），可一并填写 `rail.ai`（留空则自动启用本地规则意图解析）：
 
 ```yaml
 rail:
   map:
     tianditu-key: 你的天地图Key
+  ai:
+    base-url: "https://open.bigmodel.cn/api/paas/v4"
+    api-key: ""
+    model: "glm-4-flash"
+    timeout-sec: 60
 ```
 
 ### 2. 启动后端（局部指定 JDK 21，不修改系统环境变量）
