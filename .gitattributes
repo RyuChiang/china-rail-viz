@@ -1,3 +1,4 @@
 # 让 GitHub 语言统计聚焦于前后端核心业务代码（忽略离线数据采集脚本）
 scripts/** linguist-vendored
+*.py linguist-vendored
 download-china-rail.bat linguist-vendored
