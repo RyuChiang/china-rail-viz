@@ -45,6 +45,7 @@
     <EngineeringDock
       :marey-data="mareyData"
       :profile-data="profileData"
+      :focus-target="focusTarget"
       :active-view="dockView"
       :open="dockOpen"
       :sidebar-collapsed="sidebarCollapsed"
@@ -232,7 +233,7 @@ async function handleUpdateProfile(payload) {
 
 function handleFocusPoint(pt) {
   if (!pt || pt.lat == null || pt.lon == null) return
-  focusTarget.value = { lat: pt.lat, lon: pt.lon, ts: Date.now() }
+  focusTarget.value = { ...pt, lat: pt.lat, lon: pt.lon, ts: Date.now() }
 }
 
 function clearHighlight() {

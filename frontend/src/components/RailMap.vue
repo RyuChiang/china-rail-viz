@@ -190,6 +190,7 @@ let activeBaseGroup = null
 let railCanvasLayer = null
 let highlightLayerGroup = null
 let cursorLayerGroup = null
+let focusPinGroup = null
 let hoverTooltip = null
 let lastDetailBounds = null
 let lastDetailIncludeUrban = false
@@ -232,7 +233,9 @@ function isRegionalModeVisible(regionType, mode) {
   const reg = regionType || 'MAINLAND'
   const grp = regionalLayers.find((g) => g.region === reg) || regionalLayers[0]
   if (!grp || !grp.enabled) return false
-  const item = grp.items.find((i) => i.mode === mode)
+  const item = grp.items.find((i) =>
+    Array.isArray(i.modes) ? i.modes.includes(mode) : i.mode === mode
+  )
   return item ? item.visible : true
 }
 
@@ -857,6 +860,7 @@ onMounted(() => {
   railCanvasLayer = createRailCanvasLayer().addTo(map)
   highlightLayerGroup = L.layerGroup().addTo(map)
   cursorLayerGroup = L.layerGroup().addTo(map)
+  focusPinGroup = L.layerGroup().addTo(map)
   hoverTooltip = L.tooltip({ direction: 'top', offset: [0, -6] })
 
   map.on('zoomend', () => {
@@ -985,9 +989,45 @@ watch(
 watch(
   () => props.focusTarget,
   (t) => {
-    if (map && t && t.lat != null && t.lon != null) {
-      map.flyTo([t.lat, t.lon], Math.max(map.getZoom(), 9), { duration: 0.6 })
-    }
+    if (!map || !focusPinGroup) return
+    focusPinGroup.clearLayers()
+    if (!t || t.lat == null || t.lon == null) return
+
+    map.flyTo([t.lat, t.lon], Math.max(map.getZoom(), 9), { duration: 0.6 })
+
+    const color =
+      t.type === 'TUNNEL' ? '#c084fc' : t.type === 'BRIDGE' ? '#f59e0b' : '#ef4444'
+    const prefix =
+      t.type === 'TUNNEL' ? '隧道 · ' : t.type === 'BRIDGE' ? '大桥 · ' : ''
+    const title = t.label || (t.name ? `${prefix}${t.name}` : '定位点')
+    const meta =
+      t.startKm != null && t.endKm != null
+        ? `（K${t.startKm}~K${t.endKm}${t.lengthKm != null ? ` · ${t.lengthKm}km` : ''}）`
+        : ''
+
+    L.circleMarker([t.lat, t.lon], {
+      radius: 16,
+      color,
+      weight: 2.5,
+      fillColor: color,
+      fillOpacity: 0.22,
+      interactive: false
+    }).addTo(focusPinGroup)
+
+    L.circleMarker([t.lat, t.lon], {
+      radius: 6.5,
+      color: '#ffffff',
+      weight: 2.5,
+      fillColor: '#ef4444',
+      fillOpacity: 1,
+      interactive: false
+    })
+      .bindTooltip(`${title}${meta}`, {
+        permanent: true,
+        direction: 'top',
+        offset: [0, -10]
+      })
+      .addTo(focusPinGroup)
   }
 )
 

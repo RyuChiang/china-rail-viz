@@ -55,6 +55,7 @@ const props = defineProps({
   mareyData: { type: Object, default: null },
   profileData: { type: Object, default: null },
   activeView: { type: String, default: 'marey' },
+  focusTarget: { type: Object, default: null },
   open: { type: Boolean, default: false },
   sidebarCollapsed: { type: Boolean, default: false }
 })
@@ -257,6 +258,21 @@ function renderProfile(ins, data) {
     label: { show: idx === 0 || idx === stops.length - 1 || idx % stopStep === 0 }
   }))
 
+  const ft = props.focusTarget
+  const hasFocusKm = ft && ft.startKm != null && ft.endKm != null
+  const focusColor = ft?.type === 'TUNNEL' ? '#c084fc' : ft?.type === 'BRIDGE' ? '#f59e0b' : '#ef4444'
+  const focusPrefix = ft?.type === 'TUNNEL' ? '隧道 · ' : ft?.type === 'BRIDGE' ? '大桥 · ' : ''
+  const focusMidKm = hasFocusKm ? (Number(ft.startKm) + Number(ft.endKm)) / 2 : null
+  const focusSample = hasFocusKm
+    ? samples.reduce((best, s) => {
+        if (!best) return s
+        return Math.abs(s.km - focusMidKm) < Math.abs(best.km - focusMidKm) ? s : best
+      }, null)
+    : null
+  const focusLabel = hasFocusKm
+    ? `${focusPrefix}${ft.name || ''} (K${ft.startKm}~K${ft.endKm})`
+    : ''
+
   ins.setOption({
     backgroundColor: 'transparent',
     animation: false,
@@ -306,7 +322,42 @@ function renderProfile(ins, data) {
             { offset: 1, color: 'rgba(30, 41, 59, 0.15)' }
           ])
         },
-        data: terrainPts
+        data: terrainPts,
+        markLine: hasFocusKm
+          ? {
+              silent: true,
+              symbol: 'none',
+              lineStyle: { color: focusColor, width: 2, type: 'dashed' },
+              label: {
+                show: true,
+                position: 'insideEndTop',
+                color: '#fff',
+                backgroundColor: focusColor,
+                padding: [2, 6],
+                borderRadius: 3,
+                fontSize: 10,
+                formatter: focusLabel
+              },
+              data: [{ xAxis: focusMidKm }]
+            }
+          : undefined,
+        markArea: hasFocusKm
+          ? {
+              silent: true,
+              itemStyle: {
+                color: ft?.type === 'TUNNEL' ? 'rgba(192,132,252,0.16)' : 'rgba(245,158,11,0.18)'
+              },
+              data: [[{ xAxis: Number(ft.startKm) }, { xAxis: Number(ft.endKm) }]]
+            }
+          : undefined,
+        markPoint: focusSample
+          ? {
+              symbol: 'circle',
+              symbolSize: 12,
+              itemStyle: { color: '#ef4444', borderColor: '#ffffff', borderWidth: 2 },
+              data: [{ coord: [focusSample.km, focusSample.trackM], name: focusLabel }]
+            }
+          : undefined
       },
       {
         name: '铁轨轨面',
@@ -350,7 +401,7 @@ function toggleExpand() {
 }
 
 watch(
-  () => [props.open, props.activeView, props.mareyData, props.profileData, props.sidebarCollapsed],
+  () => [props.open, props.activeView, props.mareyData, props.profileData, props.focusTarget, props.sidebarCollapsed],
   async () => {
     await nextTick()
     if (!visible.value) return

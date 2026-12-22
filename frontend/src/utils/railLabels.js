@@ -119,8 +119,7 @@ export function createRegionalLayerState() {
         { mode: 'HSR', label: '国铁高铁', color: MODE_COLORS.HSR, visible: true },
         { mode: 'RAIL', label: '国铁', color: MODE_COLORS.RAIL, visible: true },
         { mode: 'INTERCITY', label: '城际铁路', color: MODE_COLORS.INTERCITY, visible: true },
-        { mode: 'SUBWAY', label: '地铁', color: MODE_COLORS.SUBWAY, visible: false },
-        { mode: 'LIGHT_RAIL', label: '轻轨', color: MODE_COLORS.LIGHT_RAIL, visible: true }
+        { mode: 'SUBWAY', modes: ['SUBWAY', 'LIGHT_RAIL'], label: '地铁/轻轨', color: MODE_COLORS.SUBWAY, visible: false }
       ]
     },
     {
